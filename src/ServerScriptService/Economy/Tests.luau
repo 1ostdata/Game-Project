@@ -22,6 +22,7 @@ local Gathering = require(Server.Gathering)
 local PitGrid = require(Economy.PitGrid)
 local PitService = require(Server.PitService)
 local PitEffects = require(Economy.PitEffects)
+local Commissions = require(Server.Commissions)
 
 local Tests = {}
 local cases = {}
@@ -580,7 +581,7 @@ test("profile schema v1 migrates to v2 keeping items and currency", function()
 		instances = { [uid] = { def = "pit.test", mods = { { id = "mod.a", value = 7 } }, createdAt = 1, origin = "old" } },
 		quarantine = {}, ledger = {}, counters = { tx = 9 } } }
 	local p = assert(e.store():load("kMig"))
-	eq(p.data.schemaVersion, 2, "schema version")
+	eq(p.data.schemaVersion, Migrations.CURRENT, "schema version") -- migrated through every later step too
 	eq(p.data.currencies["cur.test"], 42, "currency")
 	eq(p.data.stacks["res.test"], 3, "stack")
 	eq(p.data.counters.tx, 9, "transaction counter")
@@ -1055,6 +1056,253 @@ test("fixture builds give different, valid outcomes", function()
 	end
 	check(results[2] > results[1] and results[3] > results[1], "stacking and adjacency should beat spreading out")
 	check(results[2] ~= results[3], "the fixtures should differ")
+end)
+
+---------------------------------------------------------------- First player experience (Milestone 5)
+local SHARD, KETTLE, LAMP = "res.teacup_shard", "pit.hatters_kettle", "pit.mushroom_lamp"
+local STARTER = RealR.Commissions:get("com.starter")
+
+local function realEnv(key)
+	local e = env()
+	local s = e.store("A", RealR)
+	local p = assert(s:load(key))
+	local api = {
+		transact = function(reason, build)
+			return Transactions.run(s, reason, build)
+		end,
+		effects = function()
+			return PitService.effectsFor(p)
+		end,
+	}
+	api.advance = function()
+		return Commissions.advance(api.transact, p, api.effects, RealR)
+	end
+	-- one gathering reward as Gathering records it: base and Pit bonus quantities in one transaction
+	api.gather = function(base, bonus)
+		local rewards = { currencies = {}, stacks = { [SHARD] = base }, items = {} }
+		local extra = { currencies = {}, stacks = if bonus and bonus > 0 then { [SHARD] = bonus } else {}, items = {} }
+		local ok, err = Transactions.run(s, "gather:test", function(t)
+			Loot.apply(t, p, rewards, "gather:test")
+			Loot.apply(t, p, extra, "gather:test:pit")
+			Commissions.gatherOps(t, p, rewards, extra, RealR)
+		end)
+		assert(ok, err)
+	end
+	api.place = function(uid, x, z)
+		local ok, err = Transactions.run(s, "test:place", function(t)
+			t:locate(p, uid, { kind = "pit", x = x, z = z, y = 0, rot = 0 })
+		end)
+		assert(ok, err)
+	end
+	api.state = function()
+		return Commissions.state(p.data, STARTER, api.effects)
+	end
+	api.owned = function(defId)
+		local list = {}
+		for uid, inst in p.data.instances do
+			if inst.def == defId then
+				table.insert(list, uid)
+			end
+		end
+		table.sort(list)
+		return list
+	end
+	return s, p, api, e
+end
+
+test("commission and guide definitions validate; broken ones are rejected", function()
+	check(STARTER ~= nil, "the starter commission is missing")
+	for _, d in RealR.Commissions:list() do
+		local ok, err = Validate.commission(d, RealR)
+		check(ok, err)
+	end
+	for _, d in RealR.Npcs:list() do
+		local ok, err = Validate.npc(d)
+		check(ok, err)
+	end
+	local function broken(mut)
+		local d = Util.deepCopy(STARTER)
+		mut(d)
+		return not Validate.commission(d, RealR)
+	end
+	check(broken(function(d) d.steps[1].verify.kind = "teleport" end), "unknown verify kind accepted")
+	check(broken(function(d) d.steps[1].verify.source = "shop" end), "unknown source accepted")
+	check(broken(function(d) d.steps[1].verify.count = 0 end), "zero count accepted")
+	check(broken(function(d) d.steps[2].id = d.steps[1].id end), "repeated step id accepted")
+	check(broken(function(d) d.steps[1].rewards = { items = { SHARD } } end), "stackable item accepted as a unique reward")
+	check(broken(function(d) d.steps[4].rewards = { currencies = { ["cur.nope"] = 5 } } end), "unknown currency accepted")
+	check(broken(function(d) d.giver = "npc.nobody" end), "unknown giver accepted")
+	check(not Validate.npc({ id = "npc.x", name = "X", talkRadius = 0 }), "bad talk radius accepted")
+end)
+
+test("profile schema v2 migrates to v3 with empty progress (nothing inferred)", function()
+	local e = env()
+	local uid = Uid.new()
+	e.adapter.data.kMig3 = { data = { schemaVersion = 2, createdAt = 5, currencies = { ["cur.test"] = 4 }, stacks = {},
+		instances = { [uid] = { def = "pit.test", mods = {}, createdAt = 1, origin = "old", loc = { kind = "pit", x = 0, z = 0, y = 0, rot = 0 } } },
+		quarantine = {}, ledger = {}, counters = { tx = 3 }, pit = { rev = 7, scope = "profile" } } }
+	local p = assert(e.store():load("kMig3"))
+	eq(p.data.schemaVersion, 3, "schema version")
+	check(type(p.data.progress) == "table", "progress missing")
+	check(next(p.data.progress.claims) == nil and next(p.data.progress.counters) == nil and next(p.data.progress.flags) == nil,
+		"the migration invented progress")
+	eq(p.data.pit.rev, 7, "Pit revision changed")
+	check(p.data.instances[uid].loc ~= nil, "installed item moved by the migration")
+	eq(p.data.currencies["cur.test"], 4, "currency changed")
+end)
+
+test("progress operations: claims are once-only; counters, keys and flags are validated", function()
+	local s = env().store()
+	local p = assert(s:load("kProg"))
+	check(tx(s, function(t) t:claim(p, "c.a") end), "first claim refused")
+	local before = Util.deepCopy(p.data)
+	check(not tx(s, function(t) t:claim(p, "c.a") end), "a second claim of the same key was accepted")
+	check(not tx(s, function(t) t:claim(p, "c.b"); t:claim(p, "c.b") end), "a double claim in one transaction was accepted")
+	check(not tx(s, function(t) t:currency(p, "cur.test", 5); t:claim(p, "c.a") end), "a reward paired with a used claim was paid")
+	check(not tx(s, function(t) t:counter(p, "c.n", 0) end), "zero counter step accepted")
+	check(not tx(s, function(t) t:counter(p, "c.n", -2) end), "negative counter step accepted")
+	check(not tx(s, function(t) t:counter(p, "c.n", 1.5) end), "fractional counter step accepted")
+	check(not tx(s, function(t) t:flag(p, "bad key!", true) end), "bad key accepted")
+	check(not tx(s, function(t) t:flag(p, string.rep("k", 65), true) end), "long key accepted")
+	check(not tx(s, function(t) t:flag(p, "c.f", {}) end), "table flag value accepted")
+	check(not tx(s, function(t) t:flag(p, "c.f", 0 / 0) end), "NaN flag value accepted")
+	eq(p.data, before, "a refused progress transaction changed the profile")
+	check(tx(s, function(t) t:counter(p, "c.n", 2); t:counter(p, "c.n", 3); t:flag(p, "c.f", "x") end), "valid ops refused")
+	eq(p.data.progress.counters["c.n"], 5, "counter total")
+	eq(p.data.progress.flags["c.f"], "x", "flag value")
+end)
+
+test("the starter loop completes without dev grants and pays each step exactly once", function()
+	local _, p, api = realEnv("kStarter")
+	api.advance()
+	local st = api.state()
+	check(st.started and st.index == 1, "the commission should start automatically at step 1")
+	eq(#api.owned(KETTLE), 0, "a Kettle before any gathering")
+	-- step 1: only the player's own gathering counts
+	api.gather(3, 2)
+	eq(api.state().have, 3, "the Pit bonus was counted as the player's own gathering")
+	api.gather(4)
+	api.advance()
+	eq(#api.owned(KETTLE), 0, "the Kettle was paid before 8 shards")
+	api.gather(2)
+	local done = api.advance()
+	eq(#done, 1, "step 1 should complete once")
+	eq(#api.owned(KETTLE), 1, "the starter Kettle")
+	eq(p.data.instances[api.owned(KETTLE)[1]].origin, "commission:com.starter", "reward origin")
+	eq(#api.advance(), 0, "a second check paid again")
+	-- step 2: install it
+	eq(api.state().index, 2, "step 2")
+	api.place(api.owned(KETTLE)[1], 0, 0)
+	eq(#api.advance(), 1, "installing should complete step 2")
+	-- step 3: only Pit bonus counts
+	api.gather(5, 0)
+	eq(api.state().have, 0, "own gathering was counted as Pit bonus")
+	api.advance()
+	eq(#api.owned(LAMP), 0, "the Lamp was paid without a Pit bonus")
+	api.gather(2, 1)
+	eq(#api.advance(), 1, "a Pit bonus should complete step 3")
+	eq(#api.owned(LAMP), 1, "the Lamp")
+	eq(#api.owned(KETTLE), 2, "the second Kettle")
+	-- step 4: the Lamp has to boost a Kettle; nothing is placed for the player
+	local lamp = api.owned(LAMP)[1]
+	check(p.data.instances[lamp].loc == nil, "the reward Lamp was placed automatically")
+	api.place(lamp, 4, 4)
+	eq(#api.advance(), 0, "a distant Lamp completed step 4")
+	eq(api.state().have, 0, "a distant Lamp counted as boosting")
+	api.place(lamp, 1, 0)
+	eq(#api.advance(), 1, "a Lamp next to the Kettle should complete step 4")
+	eq(p.data.currencies["cur.marks"], 20, "final reward")
+	check(api.state().done, "the commission should be done")
+	local txBefore = p.data.counters.tx
+	api.gather(3, 1)
+	eq(#api.advance(), 0, "a finished commission paid again")
+	eq(#api.owned(KETTLE), 2, "extra Kettles after completion")
+	eq(p.data.counters.tx, txBefore + 1, "only the gather transaction should run after completion")
+end)
+
+test("an already-installed Kettle completes the install step at once", function()
+	local _, p, api = realEnv("kFast")
+	api.advance()
+	local ok = api.transact("dev:test", function(t)
+		t:grant(p, KETTLE, { origin = "dev" })
+	end)
+	check(ok, "grant")
+	api.place(api.owned(KETTLE)[1], 2, 2)
+	api.gather(8)
+	local done = api.advance()
+	eq(#done, 2, "steps 1 and 2 should complete together")
+	eq(#api.owned(KETTLE), 2, "the starter Kettle is still granted once")
+	eq(api.state().index, 3, "now on step 3")
+end)
+
+test("a failed reward is retried later and still pays once", function()
+	local _, p, api = realEnv("kRetry")
+	api.advance()
+	api.gather(8)
+	local failing = function(reason, build)
+		if reason:find("^commission:com%.starter%.") then
+			return false, "simulated failure"
+		end
+		return api.transact(reason, build)
+	end
+	local res = Commissions.advance(failing, p, api.effects, RealR)
+	check(#res == 1 and res[1].failed, "the failure should be reported")
+	eq(#api.owned(KETTLE), 0, "a failed reward granted an item")
+	check(p.data.progress.claims["com.starter.gather"] == nil, "a failed reward was marked claimed")
+	eq(#api.advance(), 1, "the retry should pay")
+	eq(#api.advance(), 0, "a second retry paid again")
+	eq(#api.owned(KETTLE), 1, "exactly one Kettle")
+	-- a hand-built duplicate claim is refused outright
+	check(not api.transact("commission:com.starter.gather", function(t)
+		t:claim(p, "com.starter.gather")
+		t:grant(p, KETTLE, { origin = "commission:com.starter" })
+	end), "a duplicate claim transaction was accepted")
+	eq(#api.owned(KETTLE), 1, "the duplicate claim granted an item")
+end)
+
+test("commission progress survives leaving and rejoining", function()
+	local s, p, api, e = realEnv("kRejoin")
+	api.advance()
+	api.gather(8)
+	api.advance()
+	api.gather(1) -- step 2 does not count gathering
+	check(s:release(p), "release failed")
+	local s2 = e.store("B", RealR)
+	local q = assert(s2:load("kRejoin"))
+	local st = Commissions.state(q.data, STARTER, function()
+		return PitService.effectsFor(q)
+	end)
+	eq(st.index, 2, "the step was lost on rejoin")
+	local res = Commissions.advance(function(reason, build)
+		return Transactions.run(s2, reason, build)
+	end, q, function()
+		return PitService.effectsFor(q)
+	end, RealR)
+	eq(#res, 0, "rejoining paid a reward again")
+	local kettles = 0
+	for _, inst in q.data.instances do
+		if inst.def == KETTLE then
+			kettles += 1
+		end
+	end
+	eq(kettles, 1, "Kettles after rejoin")
+end)
+
+test("guide requests are validated; skipping keeps progress and rewards", function()
+	local _, p, api = realEnv("kGuide")
+	api.advance()
+	eq(Commissions.handleGuide(api.transact, nil, "hide").err, "noProfile", "missing profile")
+	eq(Commissions.handleGuide(api.transact, p, "grantKettle").err, "badRequest", "unknown action")
+	eq(Commissions.handleGuide(api.transact, p, { "skip" }).err, "badRequest", "garbage payload")
+	check(Commissions.handleGuide(api.transact, p, "skip").ok, "skip")
+	local v = Commissions.view(p, api.effects, RealR)
+	check(v.skipped and v.hidden, "skip should hide the guidance")
+	api.gather(8)
+	eq(#api.advance(), 1, "skipped guidance blocked a reward")
+	check(Commissions.handleGuide(api.transact, p, "resume").ok, "resume")
+	v = Commissions.view(p, api.effects, RealR)
+	check(not v.skipped and not v.hidden, "resume should show the guidance")
+	eq(v.commissions[1].index, 2, "progress lost by skipping")
 end)
 
 ---------------------------------------------------------------- runner

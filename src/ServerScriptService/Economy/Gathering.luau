@@ -21,6 +21,7 @@ local Loot = require(script.Parent.Loot)
 local DevCommands = require(script.Parent.DevCommands)
 local PitEffects = require(Economy.PitEffects)
 local PitService = require(script.Parent.PitService) -- authoritative, revision-cached Pit effects (Milestone 4)
+local Commissions = require(script.Parent.Commissions) -- commission progress, counted in the same transaction (Milestone 5)
 
 local G = {}
 G.rng = Random.new()
@@ -190,6 +191,7 @@ local function collect(player: Player, ps, profile, n, now: number)
 		local okTx, res = Service.transact(reason, function(tx)
 			Loot.apply(tx, profile, rewards, reason)
 			Loot.apply(tx, profile, bonus, reason .. ":pit") -- separate ledger lines for the bonus
+			Commissions.gatherOps(tx, profile, rewards, bonus) -- base and Pit quantities counted separately
 		end)
 		if not okTx then
 			ps.carry = carryBefore -- nothing was granted, so nothing is carried either

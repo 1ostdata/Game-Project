@@ -12,12 +12,16 @@ R.Items = Registry.new("Item")
 R.Modifiers = Registry.new("Modifier")
 R.LootTables = Registry.new("LootTable")
 R.NodeTypes = Registry.new("NodeType")
+R.Npcs = Registry.new("Npc") -- Milestone 5: guide characters
+R.Commissions = Registry.new("Commission") -- Milestone 5: short, data-driven guided tasks
 
 R.Currencies:loadFolder(Defs:WaitForChild("Currencies"))
 R.Items:loadFolder(Defs:WaitForChild("Items"))
 R.Modifiers:loadFolder(Defs:WaitForChild("Modifiers"))
 R.LootTables:loadFolder(Defs:WaitForChild("LootTables"))
 R.NodeTypes:loadFolder(Defs:WaitForChild("NodeTypes"))
+R.Npcs:loadFolder(Defs:WaitForChild("Npcs"))
+R.Commissions:loadFolder(Defs:WaitForChild("Commissions"))
 
 for _, def in R.Currencies:list() do
 	assert(Validate.currency(def))
@@ -34,6 +38,12 @@ for _, def in R.LootTables:list() do
 end
 for _, def in R.NodeTypes:list() do
 	assert(Validate.nodeType(def, R))
+end
+for _, def in R.Npcs:list() do
+	assert(Validate.npc(def))
+end
+for _, def in R.Commissions:list() do
+	assert(Validate.commission(def, R))
 end
 
 return R

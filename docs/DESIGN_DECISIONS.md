@@ -58,6 +58,7 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | D-032 | (Milestone 4) Experimental item roles approved: Hatter's Kettle produces Teacup Shard yield; Melting Clock amplifies producers directly below it; Mushroom Lamp amplifies adjacent agricultural items; Red Queen's Tower is a weak global amplifier; Looking-Glass Cabinet and Checkerboard Slab have no effects; Founder's Lantern is a non-functional collectible; two dev-grant-only prototypes (Tick-Tock Gearworks, Teacup Press). Numbers are experimental. |
 | D-033 | (Milestone 4) Small gathering bonuses round by carrying the fraction to the player's next pickup of the same reward (no extra randomness). |
 | D-034 | (Milestone 4) Pit bays: a waiting line now (next free bay assigned automatically); bays created on demand are a later option. |
+| D-035 | (2026-12-01, Milestone 5 / Issue #5) Slice 1 approved as proposed: deliverable A first; the Dormouse as an optional guide near the spawn (F to talk, J to hide/reopen the tracker, guidance skippable without losing rewards); the starter commission (gather 8 Teacup Shards → Hatter's Kettle; install it; earn 1 Pit bonus shard → Mushroom Lamp + Hatter's Kettle; make the Lamp boost a Kettle → 20 Marks); signposts, bridge arches and a Pit Hall landmark; a dormant mushroom ring in the Tea Garden as the hook for the slice 3 discovery. Counts, rewards and texts are experimental. |
 | D-029 | Collaboration: ChatGPT handles game design, research, creative direction support and functional specifications; Claude handles technical implementation, testing and debugging. Approved design documentation is the authoritative source of requirements. Shared repository: `1ostdata/Game-Project`. |
 
 ## Approved
@@ -80,6 +81,8 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | P-007 | (Milestone 3, for O-010) Containers: Looking-Glass Cabinet holds 6 unique items and works only while installed. A non-empty container cannot be taken out of the Pit (empty it first). Stored items are never deleted. Carry capacity: unlimited for now. |
 | P-008 | (Milestone 3, for O-014) Each player in a server gets one of 4 Pit Hall bays that displays their own Pit; bays are display slots, not plots. Pit data lives in the profile (`data.pit` with `scope = "profile"`, ready for a shared co-op scope later). |
 | P-009 | (Milestone 3, for O-013) Installed items are solid for the ball. |
+| P-011 | (Milestone 5) The starter commission starts by itself for every profile, existing ones included, with no inferred progress. Step rewards are delivered automatically when the server sees the step done (no return trip to the Dormouse). Talking to the Dormouse only gives directions. |
+| P-012 | (Milestone 5) Item availability labels: Kettle and Lamp available (starter commission; Kettle also from existing drops); Clock and Tower available as rare drops; Slab and Cabinet future; Founder's Lantern, Gearworks and Press dev-only. |
 | P-010 | (Milestone 3) Build mode pauses the ball's input through the controller's existing input-lock flag (no ModeHub file changed) and draws its camera after the game camera; both are restored on exit. |
 
 ## Open — pending decisions
@@ -102,4 +105,5 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | S-004 | Milestone 2 = one open-world gathering region (loot tables, collectible nodes, pickups gated by existing movement skill) as the first active income source. |
 | S-005 | Before trading ships, add escrow and recovery so a two-profile trade survives a crash between the two saves. |
 | S-006 | Add a MessagingService "release your lock" request so a player rejoining a new server after a crash is not blocked for up to LockStaleSeconds. |
+| S-008 | (Milestone 5) Step 1 often needs a second sweep because about 30 % of token pickups give Marks. Either lower the count to 6, or add a tracker line such as "tokens come back after a short while; the floating saucers count too". |
 | S-007 | Adopt Rojo so `src/` becomes the live source of code; test the first sync on a copy of the place. |

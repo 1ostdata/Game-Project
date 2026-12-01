@@ -376,7 +376,7 @@ refreshPanels = function()
 		return a.uid < b.uid
 	end)
 	if #carried == 0 then
-		textRow(invList, 1, "Nothing carried. Gather in the Tea Garden, or use Grant Pit kit in the dev panel.", DIM)
+		textRow(invList, 1, "Nothing carried. Pit items come from the Dormouse's commission and from the Tea Garden's harder spots.", DIM)
 	end
 	build.carried = carried
 	build.listIndex = math.clamp(build.listIndex or 1, 1, math.max(#carried, 1))
@@ -413,7 +413,7 @@ refreshPanels = function()
 		end
 		local stats = PitEffects.sortedKeys(ev.totals)
 		if #stats == 0 then
-			sRow("No producers installed. Producers: Hatter's Kettle, Tick-Tock Gearworks, Teacup Press.", DIM)
+			sRow("No producers installed. A Hatter's Kettle adds Teacup Shard yield (the Dormouse's commission gives one).", DIM)
 		end
 		for _, stat in stats do
 			sRow(string.format("%s: +%.1f pp  (base %.1f%s)", PitEffects.statName(stat, R), ev.totals[stat], ownByStat[stat] or 0,
