@@ -26,6 +26,18 @@ local profiles = {} -- [Player] = profile
 local syncQueued = {}
 local started = false
 local snapshotFields = {} -- [name] = function(player) -> value, added by other economy systems
+local changeListeners = {} -- function(profile), called after a profile loads or changes
+
+-- Lets another system (e.g. the Pit) react when a loaded profile changes or first loads.
+function Service.onProfileChanged(fn)
+	table.insert(changeListeners, fn)
+end
+
+local function notifyChanged(profile)
+	for _, fn in changeListeners do
+		task.spawn(fn, profile)
+	end
+end
 
 -- Lets another system (e.g. Gathering) add a read-only field to the owner's snapshot.
 function Service.addSnapshotField(name: string, fn)
@@ -68,7 +80,7 @@ function Service.snapshot(profile, player)
 	local d = profile.data
 	local list = {}
 	for uid, inst in d.instances do
-		table.insert(list, { uid = uid, def = inst.def, mods = inst.mods, createdAt = inst.createdAt })
+		table.insert(list, { uid = uid, def = inst.def, mods = inst.mods, createdAt = inst.createdAt, loc = inst.loc })
 	end
 	table.sort(list, function(a, b)
 		if a.createdAt ~= b.createdAt then
@@ -146,6 +158,7 @@ local function onPlayerAdded(player: Player)
 	profiles[player] = profile
 	log("ProfileLoaded", { player = player.Name, store = store.adapter.kind, items = Util.count(profile.data.instances), quarantined = Util.count(profile.data.quarantine) })
 	flushSync(profile)
+	notifyChanged(profile)
 end
 
 local function onPlayerRemoving(player: Player)
@@ -181,7 +194,10 @@ function Service.start()
 		registries = R,
 		config = ServerConfig,
 		log = log,
-		onChanged = queueSync,
+		onChanged = function(profile)
+			queueSync(profile)
+			notifyChanged(profile)
+		end,
 		onLost = function(profile)
 			local player = profile.player
 			if player then

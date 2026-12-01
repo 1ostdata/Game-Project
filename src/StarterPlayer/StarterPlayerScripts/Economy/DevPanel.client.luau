@@ -37,7 +37,7 @@ local toggle = make("TextButton", {
 corner(toggle)
 
 local panel = make("Frame", {
-	Name = "Panel", Size = UDim2.fromOffset(450, 580), Position = UDim2.new(1, -460, 0, 42), Visible = false,
+	Name = "Panel", Size = UDim2.fromOffset(450, 654), Position = UDim2.new(1, -460, 0, 42), Visible = false,
 	BackgroundColor3 = Color3.fromRGB(24, 21, 34), BackgroundTransparency = 0.04,
 }, gui)
 corner(panel, 10)
@@ -55,7 +55,7 @@ local summary = make("TextLabel", {
 	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Text = "Waiting for profile...", LayoutOrder = 2,
 }, panel)
 
-local buttons = make("Frame", { Size = UDim2.new(1, 0, 0, 141), BackgroundTransparency = 1, LayoutOrder = 3 }, panel)
+local buttons = make("Frame", { Size = UDim2.new(1, 0, 0, 215), BackgroundTransparency = 1, LayoutOrder = 3 }, panel)
 make("UIGridLayout", { CellSize = UDim2.new(0.5, -4, 0, 30), CellPadding = UDim2.fromOffset(8, 7), SortOrder = Enum.SortOrder.LayoutOrder }, buttons)
 
 local output = make("TextLabel", {
@@ -66,7 +66,7 @@ corner(output, 4)
 make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 4), PaddingRight = UDim.new(0, 6) }, output)
 
 local list = make("ScrollingFrame", {
-	Size = UDim2.new(1, 0, 1, -323), BackgroundColor3 = Color3.fromRGB(16, 14, 24), BorderSizePixel = 0, ScrollBarThickness = 6,
+	Size = UDim2.new(1, 0, 1, -397), BackgroundColor3 = Color3.fromRGB(16, 14, 24), BorderSizePixel = 0, ScrollBarThickness = 6,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), LayoutOrder = 5,
 }, panel)
 corner(list, 4)
@@ -126,7 +126,10 @@ local function run(cmd: string, args, describe: string)
 		print("[Economy tests]\n" .. table.concat(lines, "\n"))
 		return
 	end
-	if res.ok then
+	if res.ok and res.text then
+		say(res.text)
+		print("[Economy] " .. describe .. "\n" .. res.text)
+	elseif res.ok then
 		say(describe .. ": done" .. (if res.txId then " (tx " .. res.txId:sub(1, 8) .. ")" else ""))
 	else
 		say(describe .. ": refused - " .. tostring(res.err), true)
@@ -144,6 +147,9 @@ local ACTIONS = {
 	{ label = function() return "Save now" end, go = function() run("save", {}, "Save") end },
 	{ label = function() return "Run tests" end, go = function() run("runTests", {}, "Running tests") end },
 	{ label = function() return "Reset spot timers" end, go = function() run("resetGatherTimers", {}, "Reset gathering timers") end },
+	{ label = function() return "Grant Pit kit" end, go = function() run("grantPitKit", {}, "Grant one of every Pit item") end },
+	{ label = function() return "Reset my Pit" end, go = function() run("pitReset", {}, "Return every Pit item to the inventory") end },
+	{ label = function() return "Inspect Pit" end, go = function() run("pitInspect", {}, "Inspect Pit") end },
 	{ label = function() return "Wipe my profile" end, go = function()
 		if os.clock() < wipeArmedUntil then
 			wipeArmedUntil = 0

@@ -6,7 +6,7 @@
 local Util = require(game:GetService("ReplicatedStorage"):WaitForChild("Economy"):WaitForChild("Util"))
 
 local M = {}
-M.CURRENT = 1
+M.CURRENT = 2
 
 function M.template()
 	return {
@@ -14,10 +14,15 @@ function M.template()
 		createdAt = 0,
 		currencies = {}, -- [currencyId] = whole number
 		stacks = {}, -- [itemId] = whole number (stackable items only)
-		instances = {}, -- [uid] = { def = itemId, mods = { { id = modifierId, value = n } }, createdAt = t, origin = string }
+		-- [uid] = { def = itemId, mods = { { id = modifierId, value = n } }, createdAt = t, origin = string,
+		--           loc = nil (carried) | { kind = "pit", x, z, y, rot } | { kind = "stored", ["in"] = uid } }
+		instances = {},
 		quarantine = {}, -- [uid] = { item = <instance record>, reason = string, t = time }; kept, never deleted
 		ledger = {}, -- most recent transactions, oldest first
 		counters = { tx = 0 },
+		-- The Pit (v2). rev counts layout changes (stale build requests are refused). scope leaves room for a
+		-- future shared co-op Pit (D-016) without per-player plots.
+		pit = { rev = 0, scope = "profile" },
 	}
 end
 
@@ -26,6 +31,13 @@ M.steps = {
 	[0] = function(_old)
 		local d = M.template()
 		d.createdAt = os.time()
+		return d
+	end,
+	-- 1 -> 2: The Pit (Milestone 3). Every existing item stays carried (no loc); currencies are untouched.
+	[1] = function(d)
+		if type(d.pit) ~= "table" then
+			d.pit = { rev = 0, scope = "profile" }
+		end
 		return d
 	end,
 }

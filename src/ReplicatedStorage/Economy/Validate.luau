@@ -5,6 +5,8 @@ local Balance = require(script.Parent.Balance)
 
 local V = {}
 V.KINDS = table.freeze({ resource = true, pitItem = true, equipment = true })
+-- effect scopes reserved for the synergy engine (D-009); shape-checked only in Milestone 3
+V.EFFECT_KINDS = table.freeze({ ["local"] = true, spatial = true, global = true, vertical = true, conditional = true, transformative = true })
 
 local RARITY = {}
 for _, r in Balance.Rarities do
@@ -108,6 +110,21 @@ function V.item(def, modifiers): (boolean, string?)
 	end
 	if slots.max > #pool then
 		return false, id .. ": modifierSlots.max is larger than the modifier pool"
+	end
+	if def.storage ~= nil then
+		if def.kind ~= "pitItem" or type(def.storage) ~= "table" or not posWhole(def.storage.slots) then
+			return false, id .. ": storage needs a Pit item with whole slots >= 1"
+		end
+	end
+	if def.effects ~= nil then
+		if type(def.effects) ~= "table" then
+			return false, id .. ": effects must be a list"
+		end
+		for _, e in def.effects do
+			if type(e) ~= "table" or not V.EFFECT_KINDS[e.kind] then
+				return false, id .. ": unknown effect kind " .. tostring(type(e) == "table" and e.kind)
+			end
+		end
 	end
 	return true
 end

@@ -20,6 +20,7 @@ local Util = require(Economy.Util)
 local Balance = require(Economy.Balance)
 local Uid = require(script.Parent.Uid)
 local ModRoll = require(script.Parent.ModRoll)
+local PitGrid = require(Economy.PitGrid)
 
 local T = {}
 T.rng = Random.new()
@@ -52,6 +53,12 @@ function Tx:move(from, to, uid)
 	table.insert(self.ops, { op = "move", from = from, to = to, uid = uid })
 end
 
+-- Change where an owned unique item is: nil = carried, or a PitGrid location (installed / stored).
+-- The profile's whole resulting Pit layout must validate, or the transaction is refused.
+function Tx:locate(profile, uid, loc)
+	table.insert(self.ops, { op = "locate", p = profile, uid = uid, loc = Util.deepCopy(loc) })
+end
+
 local function validate(store, tx)
 	local R = store.R
 	if #tx.ops == 0 then
@@ -66,6 +73,7 @@ local function validate(store, tx)
 	local deltas = { currency = {}, stack = {} } -- [op][profile][id] = net change
 	local touchedUid = {}
 	local instDelta = {} -- [profile] = net change in unique item count
+	local locates = {} -- [profile] = { [uid] = loc or false }
 	for i, o in tx.ops do
 		local where = "op " .. i .. " (" .. tostring(o.op) .. "): "
 		if o.op == "currency" or o.op == "stack" then
@@ -133,6 +141,9 @@ local function validate(store, tx)
 			if not rec or store.uidOwner[o.uid] ~= from then
 				return false, where .. "item is not owned by that profile"
 			end
+			if rec.loc ~= nil then
+				return false, where .. "item is installed or stored in the Pit; take it out first"
+			end
 			if o.op == "move" then
 				if not live(o.to) then
 					return false, where .. "receiving profile is not active"
@@ -148,8 +159,41 @@ local function validate(store, tx)
 			end
 			touchedUid[o.uid] = true
 			instDelta[from] = (instDelta[from] or 0) - 1
+		elseif o.op == "locate" then
+			if not live(o.p) then
+				return false, where .. "profile is not active"
+			end
+			if type(o.uid) ~= "string" then
+				return false, where .. "bad item ID"
+			end
+			if touchedUid[o.uid] then
+				return false, where .. "the same item is used twice in one transaction"
+			end
+			if not o.p.data.instances[o.uid] or store.uidOwner[o.uid] ~= o.p then
+				return false, where .. "item is not owned by that profile"
+			end
+			if not PitGrid.validLoc(o.loc) then
+				return false, where .. "bad location"
+			end
+			touchedUid[o.uid] = true
+			locates[o.p] = locates[o.p] or {}
+			locates[o.p][o.uid] = if o.loc == nil then false else o.loc
 		else
 			return false, where .. "unknown operation"
+		end
+	end
+	-- the Pit layout each profile would have afterwards must be valid as a whole
+	for p, changes in locates do
+		local view = {}
+		for uid, inst in p.data.instances do
+			view[uid] = inst
+		end
+		for uid, loc in changes do
+			view[uid] = { def = p.data.instances[uid].def, loc = if loc == false then nil else loc }
+		end
+		local ok, err = PitGrid.validate(view, R, store.pitConfig)
+		if not ok then
+			return false, err
 		end
 	end
 	for p, ids in deltas.currency do
@@ -186,6 +230,7 @@ local function apply(store, tx, reason: string)
 	local txId = HttpService:GenerateGUID(false)
 	local now = store.clock()
 	local lines, granted = {}, {}
+	local pitTouched = {}
 	local function note(p, line)
 		lines[p] = lines[p] or {}
 		table.insert(lines[p], line)
@@ -218,7 +263,16 @@ local function apply(store, tx, reason: string)
 			store.uidOwner[o.uid] = o.to
 			note(o.from, "out " .. rec.def .. " " .. o.uid .. " to " .. o.to.key)
 			note(o.to, "in " .. rec.def .. " " .. o.uid .. " from " .. o.from.key)
+		elseif o.op == "locate" then
+			local rec = o.p.data.instances[o.uid]
+			rec.loc = o.loc
+			pitTouched[o.p] = true
+			note(o.p, "loc " .. rec.def .. " " .. o.uid .. " -> " .. PitGrid.describe(o.loc))
 		end
+	end
+	for p in pitTouched do
+		p.data.pit = p.data.pit or { rev = 0, scope = "profile" }
+		p.data.pit.rev += 1
 	end
 	for p, plines in lines do
 		local d = p.data

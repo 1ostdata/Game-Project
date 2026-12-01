@@ -6,6 +6,120 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Milestone 3: The Pit, first playable construction prototype (Issue #1)
+
+Assignment: [Issue #1](https://github.com/1ostdata/Game-Project/issues/1) (ChatGPT's specification). Branch
+`claude/milestone-3`; architecture proposal and questions posted on the issue first. Not merged into `main`.
+
+**Start-up checks**: `main` matched the place (version 85) byte-for-byte (74 scripts); `claude/milestone-2` had
+no unmerged work; ModeHub untouched.
+
+**What players get**
+
+- **Pit Hall**, west of the Sandbox, reached by a bridge over the rim (mirror of the Tea Garden bridge). It has
+  4 checkerboard bays; each player in the server gets one bay showing their own Pit, with their name on a sign.
+- **Build mode**: press **B** inside your bay. Top-down camera (WASD pan, wheel zoom), carried Pit items listed
+  on the left, an inspector below it, a grid for the current layer, and a green/red placement preview.
+  Click an item in the list, then a cell, to place. **R** rotate, **Q/E** layer down/up (items above the current
+  layer fade), click an installed item to inspect it (footprint, cell, layer, rotation, modifiers, ID), **M**
+  move, **X** remove to inventory, Store/Retrieve on containers, right-click or Backspace cancel, **B** leave.
+  Ball input pauses while building; camera and controls come back on exit.
+- **Items**: Hatter's Kettle, Melting Clock, Red Queen's Tower, Founder's Lantern (from the Tea Garden), plus new
+  data-driven prototypes: Looking-Glass Cabinet (storage, 6 items), Checkerboard Slab (2x2 base), Mushroom Lamp.
+
+**How it works**
+
+- Each unique item has one location field (`instances[uid].loc`): carried, installed `{x, z, y, rot}`, or stored
+  in a container. One field means a UID can never be in two places at once.
+- `PitGrid` (shared): rotated footprints, 3D occupancy, bounds, support rule, storage capacity, load-time repair,
+  spatial context, and world mapping. The server enforces it; the client previews with it.
+- `Transactions` gained a `locate` operation. Validation checks the whole layout that would result, so a change
+  fits completely or changes nothing. Installed or stored items cannot be traded or deleted until carried. Each
+  layout change bumps `data.pit.rev`.
+- `PitService`: `PitCommand` RemoteFunction (place, move, unplace, store, retrieve). Each request is
+  rate-limited and checked for profile, ownership, layout revision (stale edits refused), your ball being inside
+  your bay, and argument shapes, then applied as one transaction. Placeholder parts are rendered from profile data.
+- Profile schema **v2**: adds `data.pit = { rev, scope = "profile" }`; existing items stay carried; currencies untouched.
+- Synergy interface only: `PitGrid.spatialContext` (face neighbours, above, below, stored count) and an optional,
+  shape-validated `effects` field on item definitions. No effects are evaluated.
+
+**Files**
+
+- New: `ReplicatedStorage/Economy/PitGrid`, `Remotes/PitCommand` (RemoteFunction);
+  `ServerScriptService/Economy/PitService`; `StarterPlayerScripts/Economy/PitClient`;
+  `ServerStorage/WorldTools/PitHallBuilder`.
+- Changed: `Balance` (`Pit` settings), `Defs/Items/PitItems` (3 prototypes, storage), `Validate` (storage and
+  effects shape), `Migrations` (v2), `ProfileStore` (layout repair on load), `Transactions` (`locate`, installed
+  items protected), `Service` (`onProfileChanged`, item locations in snapshots), `Main` (starts PitService),
+  `DevPanel` (Pit buttons), `Tests` (+11).
+- World: `Workspace.World.PitHall` (176 parts) built by `PitHallBuilder`; saved in the place.
+
+**Configuration** (`Balance.Pit`, all experimental): `Size` 6 x 6 x 4, `MaxSize` 10 x 10 x 8, `CellStuds` 8,
+`LayerStuds` 6, `Support` "full", `CommandBurst` 10, `CommandPerSecond` 5, `AccessMargin` 6 studs. Cabinet
+`storage.slots` 6.
+
+**Developer controls**
+
+- Dev panel (`]`): **Grant Pit kit** (one of every Pit item), **Reset my Pit** (every installed/stored item back
+  to the inventory; nothing deleted), **Inspect Pit** (per-layer occupancy grid and layout list; also printed
+  to the Output).
+- Rebuild the hall: `require(game.ServerStorage.WorldTools.PitHallBuilder).build()` (Edit mode).
+- Studio-only test hook: `PitClient.PitClientTest` BindableFunction (enter, exit, state, request, validate).
+
+**Tests (actual results)**
+
+- 36 automated tests pass on a playtest server: the 25 from earlier milestones plus 11 new (v1 to v2 migration,
+  footprint rotation, bounds/overlap/rotation, support rule incl. configurable modes, UID and modifiers preserved
+  through place/rotate/move/remove, installed items not tradable or deletable, storage capacity and container
+  rules, save/load round trip, load-time repair without deletion, remote command rejections including stale,
+  malformed, unauthorized, out-of-bay, rate-limited, duplicate install and non-empty container, spatial context).
+- Mutation check: with Pit layout validation disabled, 6 tests fail; restored, 36 pass.
+- Playtest (real build mode, real keyboard; mouse via Studio input injection):
+  - Build mode refused from outside the bay; entered inside it.
+  - While building, holding W and Space moved the ball 0.00 studs; the camera looked straight down at the bay.
+  - Placed slab, clock on the slab, kettle, rotated tower, cabinet, lamp. A half-supported lamp was refused.
+    Rotated and moved the clock; stored the lamp in the cabinet. Removing the full cabinet was refused. Server
+    rendered the parts.
+  - Removed the clock to inventory: same UID, modifiers unchanged.
+  - Mouse: clicking an installed item selected it; M then hovering showed a green preview on exactly the
+    hovered cells; clicking moved it (server confirmed the new cell). Hovering a spot sticking out of the Pit
+    showed red and refused locally without a request.
+  - R, Q and E changed rotation and layer.
+  - Exiting with B restored ball input (it rolled 38 studs with W), the follow camera, and the locked mouse;
+    no preview or grid parts were left behind.
+  - A build request from the hall aisle was refused ("you need to be inside your Pit bay"); the same request
+    inside the bay succeeded.
+  - Tea Garden gathering still collected a token after using build mode.
+- Verification: all 78 scripts in the place match `src/` byte-for-byte; the 46 ModeHub scripts are unchanged.
+
+**Fixed during testing**: Esc opened Roblox's own menu and swallowed the next keys (cancel is now right-click or
+Backspace); removing a non-empty container gave a confusing layout error (now "empty the container first");
+the build panels overlapped the ModeHub telemetry box (moved below it).
+
+**Known limitations / not verified**
+
+- Clicking items in the build mode's scrolling inventory list could not be tested: Studio's input injection does
+  not reach buttons inside a ScrollingFrame (other buttons work). Needs a human click test. Placement from the
+  list was tested through the same server path.
+- Real DataStore saving is still untested (Studio API access off, O-006); save/load was tested on the in-memory
+  store, including the v1 to v2 migration.
+- Not tested with two players at once (tool limitation). Bays and Pits are per player by design; with more than
+  4 players in a server, the 5th gets no bay (warning logged).
+- The ball can be inside a cell where an item is placed (items are solid); it is pushed out by physics.
+- Item labels are only visible within 70 studs (the build camera is often farther).
+- Provisional rules await decisions O-010..O-015.
+
+**Decisions needed** (DESIGN_DECISIONS.md): O-010 carry capacity and overflow, O-011 support rule, O-012
+starter size and growth, O-013 solid items, O-014 bays vs a separate Pit place, O-015 non-empty containers.
+
+**Still outstanding from Milestone 2**: Tea Garden human playtest and reward tuning, real DataStore test,
+two-player test.
+
+**Next step** (per the issue): review of the construction prototype, then the deterministic item synergy and
+effect engine integrated with active gathering.
+
+---
+
 ## 2026-12-01 — Milestone 2 complete: the Tea Garden (first gathering region)
 
 Approved as proposed with the engineering defaults (D-030): spots on a per-player timer, a bridge from the

@@ -6,6 +6,18 @@ return table.freeze({
 	MaxInstances = 2000, -- unique items per profile (Pit storage will limit this physically later)
 	MaxOpsPerTransaction = 64,
 	LedgerKeep = 50, -- most recent transactions kept inside each profile
+	-- The Pit (Milestone 3). Sizes in cells/layers; a cell is CellStuds wide, a layer LayerStuds tall.
+	Pit = table.freeze({
+		Size = table.freeze({ x = 6, z = 6, layers = 4 }), -- starter Pit (EXPERIMENTAL)
+		MaxSize = table.freeze({ x = 10, z = 10, layers = 8 }), -- upper bound any Pit size must respect
+		CellStuds = 8,
+		LayerStuds = 6,
+		-- "full": every cell under an item's base must be occupied; "any": at least one; "none": no rule
+		Support = "full",
+		CommandBurst = 10, -- build requests a player may send at once
+		CommandPerSecond = 5, -- and sustained per second
+		AccessMargin = 6, -- studs outside your bay that still count as being in your Pit
+	}),
 	Gather = table.freeze({
 		MaxPerMinute = 40, -- gathering spots one player may collect in any 60 s window
 		SlamLandWindow = 0.5, -- s after a Slam lands during which it can open a slam-gated spot
