@@ -71,6 +71,12 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | P-001 | (for O-003) Pit items and equipment are unique instances; raw resources are stackable counts. |
 | P-003 | One currency (D-026), defined as data; placeholder name "Marks" (`cur.marks`) is experimental. |
 | P-004 | (for O-006) Studio uses an in-memory profile store while Studio API access is off. |
+| P-005 | (Milestone 3, for O-012) Starter Pit 6 x 6 cells x 4 layers; cell 8 studs, layer 6 studs; any size validated up to 10 x 10 x 8 (`Balance.Pit`). |
+| P-006 | (Milestone 3, for O-011) Support rule `full`: every cell under an item's base must be occupied; ground layer always supported. `any` / `none` are a config switch. An item that holds another up cannot be removed or moved out from under it. |
+| P-007 | (Milestone 3, for O-010) Containers: Looking-Glass Cabinet holds 6 unique items and works only while installed. A non-empty container cannot be taken out of the Pit (empty it first). Stored items are never deleted. Carry capacity: unlimited for now. |
+| P-008 | (Milestone 3, for O-014) Each player in a server gets one of 4 Pit Hall bays that displays their own Pit; bays are display slots, not plots. Pit data lives in the profile (`data.pit` with `scope = "profile"`, ready for a shared co-op scope later). |
+| P-009 | (Milestone 3, for O-013) Installed items are solid for the ball. |
+| P-010 | (Milestone 3) Build mode pauses the ball's input through the controller's existing input-lock flag (no ModeHub file changed) and draws its camera after the game camera; both are restored on exit. |
 
 ## Open — pending decisions
 
@@ -78,6 +84,12 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | --- | --- | --- |
 | O-003 | Which items are unique instances and which are stackable? | **Pending** — deferred by the creative director; P-001 is the working default. |
 | O-006 | Enable Studio access to API services so saving can be tested against real DataStores in Studio. | **Pending** — creative director's account setting. |
+| O-010 | Carry capacity for unique items, and what happens on overflow (refuse pickup, send to Pit storage, or a mailbox)? | **Pending** — P-007 (unlimited) until decided. |
+| O-011 | Pit support rule: full, any or none? | **Pending** — P-006 (full) until decided. |
+| O-012 | Is a 6 x 6 x 4 starter Pit right, and how should it grow with collections (D-012)? | **Pending** — P-005 until decided. |
+| O-013 | Should installed Pit items be solid for the ball? | **Pending** — P-009 (solid) until decided. |
+| O-014 | Pit bays are per-server display slots (4 per server). Should the Pit later move to its own place (D-027 allows splitting)? | **Pending** — P-008 until decided. |
+| O-015 | Removing a non-empty container: refuse (current) or spill the contents to carried? | **Pending** — P-007 (refuse) until decided. |
 
 ## Suggestions (not approved)
 

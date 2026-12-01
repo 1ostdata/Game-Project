@@ -19,6 +19,8 @@ local Uid = require(Server.Uid)
 local DevCommands = require(Server.DevCommands)
 local Loot = require(Server.Loot)
 local Gathering = require(Server.Gathering)
+local PitGrid = require(Economy.PitGrid)
+local PitService = require(Server.PitService)
 
 local Tests = {}
 local cases = {}
@@ -49,6 +51,10 @@ F.Items:register({ id = "pit.test", name = "Test Machine", kind = "pitItem", sta
 	footprint = { x = 2, z = 1, h = 1 }, modifierSlots = { min = 1, max = 2 }, modifierPool = { "mod.a", "mod.b" } })
 F.Items:register({ id = "pit.bound", name = "Bound Machine", kind = "pitItem", stackable = false, tradable = false, rarity = "common",
 	footprint = { x = 1, z = 1, h = 1 } })
+F.Items:register({ id = "pit.cab", name = "Test Cabinet", kind = "pitItem", stackable = false, tradable = true, rarity = "common",
+	footprint = { x = 1, z = 1, h = 2 }, storage = { slots = 2 } })
+F.Items:register({ id = "pit.slab", name = "Test Slab", kind = "pitItem", stackable = false, tradable = true, rarity = "common",
+	footprint = { x = 2, z = 2, h = 1 } })
 
 local CFG = { LoadAttempts = 2, LoadRetryDelay = 0, LockStaleSeconds = 180 }
 
@@ -537,6 +543,242 @@ test("spot timers and the per-minute cap", function()
 	check(not ok and why == "cap", "the per-minute cap did not apply")
 	check(Gathering.canCollect(st, "b", 71, 3), "the cap did not expire after 60 s")
 	eq(#st.recent, 2, "old entries were not pruned")
+end)
+
+---------------------------------------------------------------- The Pit (Milestone 3)
+local pitCounter = 0
+local function pitEnv()
+	pitCounter += 1
+	local e = env()
+	local s = e.store()
+	local p = assert(s:load("kPit" .. pitCounter))
+	local ok, res = tx(s, function(t)
+		t:grant(p, "pit.test")
+		t:grant(p, "pit.slab")
+		t:grant(p, "pit.cab")
+		t:grant(p, "pit.bound")
+		t:grant(p, "pit.test")
+	end)
+	assert(ok, res)
+	local g = res.granted
+	return s, p, { test = g[1], slab = g[2], cab = g[3], bound = g[4], test2 = g[5] }, e
+end
+local function at(x, z, y, rot)
+	return { kind = "pit", x = x, z = z, y = y or 0, rot = rot or 0 }
+end
+local function locate(s, p, uid, loc)
+	return tx(s, function(t)
+		t:locate(p, uid, loc)
+	end)
+end
+
+test("profile schema v1 migrates to v2 keeping items and currency", function()
+	local e = env()
+	local uid = Uid.new()
+	e.adapter.data.kMig = { data = { schemaVersion = 1, createdAt = 5, currencies = { ["cur.test"] = 42 }, stacks = { ["res.test"] = 3 },
+		instances = { [uid] = { def = "pit.test", mods = { { id = "mod.a", value = 7 } }, createdAt = 1, origin = "old" } },
+		quarantine = {}, ledger = {}, counters = { tx = 9 } } }
+	local p = assert(e.store():load("kMig"))
+	eq(p.data.schemaVersion, 2, "schema version")
+	eq(p.data.currencies["cur.test"], 42, "currency")
+	eq(p.data.stacks["res.test"], 3, "stack")
+	eq(p.data.counters.tx, 9, "transaction counter")
+	local inst = p.data.instances[uid]
+	check(inst and inst.loc == nil and inst.mods[1].value == 7 and inst.origin == "old", "item changed by the migration")
+	check(type(p.data.pit) == "table" and p.data.pit.rev == 0, "pit data not added")
+end)
+
+test("footprints rotate and occupy the right cells", function()
+	local def = F.Items:get("pit.test") -- 2 x 1 x 1
+	local a, b, c = PitGrid.footprint(def, 0)
+	check(a == 2 and b == 1 and c == 1, "rotation 0")
+	a, b, c = PitGrid.footprint(def, 1)
+	check(a == 1 and b == 2 and c == 1, "rotation 1 should swap x and z")
+	eq(#PitGrid.cells(F.Items:get("pit.cab"), at(0, 0)), 2, "a 1x1x2 item should fill 2 cells")
+	eq(#PitGrid.cells(F.Items:get("pit.slab"), at(3, 3, 0, 3)), 4, "a 2x2 slab should fill 4 cells")
+end)
+
+test("placement checks bounds, overlap and rotation", function()
+	local s, p, u = pitEnv()
+	check(locate(s, p, u.test, at(0, 0)), "a valid placement was refused")
+	local before = Util.deepCopy(p.data)
+	check(not locate(s, p, u.test2, at(1, 0)), "an overlapping placement was accepted")
+	check(not locate(s, p, u.test2, at(5, 3, 0, 0)), "a placement sticking out of the Pit was accepted")
+	check(not locate(s, p, u.test2, at(0, 3, 0, 4)), "rotation 4 was accepted")
+	check(not locate(s, p, u.test2, at(0, 3, -1, 0)), "a negative layer was accepted")
+	check(not locate(s, p, u.test2, at(0.5, 3, 0, 0)), "a fractional cell was accepted")
+	check(not locate(s, p, u.test2, at(0, 3, 4, 0)), "a layer above the top was accepted")
+	eq(p.data, before, "refused placements changed the profile")
+	check(locate(s, p, u.test2, at(5, 3, 0, 1)), "a rotated placement that fits was refused")
+	check(locate(s, p, u.bound, at(3, 0)), "an untradable item could not be installed in its owner's Pit")
+	eq(p.data.pit.rev, before.pit.rev + 2, "layout revision did not count the two changes")
+end)
+
+test("vertical stacking follows the support rule", function()
+	local s, p, u = pitEnv()
+	check(locate(s, p, u.slab, at(0, 0, 0)), "slab")
+	check(locate(s, p, u.test, at(0, 0, 1)), "an item fully on the slab was refused")
+	check(not locate(s, p, u.test2, at(1, 1, 1)), "a half-supported item was accepted under the full rule")
+	check(not locate(s, p, u.test2, at(4, 4, 1)), "a floating item was accepted")
+	local before = Util.deepCopy(p.data)
+	check(not locate(s, p, u.slab, nil), "removing a slab that holds an item up was accepted")
+	check(not locate(s, p, u.slab, at(3, 3, 0)), "moving a slab out from under an item was accepted")
+	eq(p.data, before, "refused changes altered the layout")
+	-- the rule is configurable
+	local view = Util.deepCopy(p.data.instances)
+	view[u.test2].loc = at(1, 1, 1)
+	local function cfg(rule)
+		return { Size = { x = 6, z = 6, layers = 4 }, Support = rule, CellStuds = 8, LayerStuds = 6 }
+	end
+	check(not PitGrid.validate(view, F, cfg("full")), "full")
+	check(PitGrid.validate(view, F, cfg("any")), "'any' should accept partial support")
+	view[u.test2].loc = at(4, 4, 2)
+	check(not PitGrid.validate(view, F, cfg("any")), "'any' should refuse floating")
+	check(PitGrid.validate(view, F, cfg("none")), "'none' should accept floating")
+end)
+
+test("UID and modifiers survive place, rotate, move and remove", function()
+	local s, p, u = pitEnv()
+	local mods = Util.deepCopy(p.data.instances[u.test].mods)
+	local count = Util.count(p.data.instances)
+	check(locate(s, p, u.test, at(0, 0)), "place")
+	check(locate(s, p, u.test, at(2, 2, 0, 1)), "move and rotate")
+	check(locate(s, p, u.test, nil), "remove to inventory")
+	local inst = p.data.instances[u.test]
+	check(inst ~= nil and inst.loc == nil, "the item is not back in the inventory")
+	eq(inst.mods, mods, "modifiers changed")
+	eq(Util.count(p.data.instances), count, "item count changed")
+	check(s.uidOwner[u.test] == p, "ownership index changed")
+end)
+
+test("installed items cannot be traded or deleted until carried", function()
+	local s, p, u = pitEnv()
+	local q = assert(s:load("kPitOther" .. pitCounter))
+	check(locate(s, p, u.test, at(0, 0)), "place")
+	check(not tx(s, function(t) t:remove(p, u.test) end), "an installed item was deleted")
+	check(not tx(s, function(t) t:move(p, q, u.test) end), "an installed item was traded")
+	check(not tx(s, function(t) t:locate(p, u.test, nil); t:locate(p, u.test, at(1, 1)) end), "one item was located twice in one transaction")
+	check(not tx(s, function(t) t:locate(q, u.test, at(0, 0)) end), "another profile installed an item it does not own")
+	check(locate(s, p, u.test, nil), "remove to inventory")
+	check(tx(s, function(t) t:move(p, q, u.test) end), "a carried item could not be traded")
+end)
+
+test("storage containers hold items without ever deleting them", function()
+	local s, p, u = pitEnv()
+	local function store(uid, cont)
+		return locate(s, p, uid, { kind = "stored", ["in"] = cont })
+	end
+	check(not store(u.test2, u.cab), "stored into a container that is not installed")
+	check(not store(u.test2, u.slab), "stored into an item that is not a container")
+	check(locate(s, p, u.cab, at(5, 5)), "place cabinet")
+	check(store(u.test2, u.cab) and store(u.bound, u.cab), "storing two items was refused")
+	check(not store(u.test, u.cab), "a full container accepted a third item")
+	check(not locate(s, p, u.cab, nil), "a non-empty container was taken out of the Pit")
+	check(locate(s, p, u.cab, at(0, 5)), "moving a container within the Pit was refused")
+	check(p.data.instances[u.test2].loc["in"] == u.cab, "contents did not stay with the container")
+	check(locate(s, p, u.test2, nil), "retrieve")
+	check(not tx(s, function(t) t:remove(p, u.bound) end), "a stored item was deleted")
+	eq(Util.count(p.data.instances), 5, "items went missing")
+end)
+
+test("a Pit layout survives save and reload exactly", function()
+	local s, p, u, e = pitEnv()
+	check(locate(s, p, u.slab, at(0, 0)), "slab")
+	check(locate(s, p, u.test, at(0, 0, 1, 1)), "on slab")
+	check(locate(s, p, u.cab, at(4, 4)), "cabinet")
+	check(locate(s, p, u.bound, { kind = "stored", ["in"] = u.cab }), "stored")
+	local before = Util.deepCopy(p.data)
+	check(s:release(p), "release")
+	local q = assert(e.store("B"):load(p.key))
+	eq(q.data, before, "the reloaded layout differs")
+end)
+
+test("invalid saved layouts are repaired to carried, never deleted", function()
+	local e = env()
+	local a, b, c, d = Uid.new(), Uid.new(), Uid.new(), Uid.new()
+	e.adapter.data.kRep = { data = { schemaVersion = 2, pit = { rev = 3, scope = "profile" }, instances = {
+		[a] = { def = "pit.slab", mods = {}, createdAt = 1, loc = at(0, 0) },
+		[b] = { def = "pit.slab", mods = {}, createdAt = 1, loc = at(1, 1) }, -- overlaps a
+		[c] = { def = "pit.bound", mods = {}, createdAt = 1, loc = { kind = "stored", ["in"] = "no-such-container" } },
+		[d] = { def = "pit.bound", mods = {}, createdAt = 1, loc = { kind = "pit", x = "zero" } },
+	} } }
+	local p = assert(e.store():load("kRep"))
+	eq(Util.count(p.data.instances), 4, "items were deleted during repair")
+	local placed = (if PitGrid.isPit(p.data.instances[a].loc) then 1 else 0) + (if PitGrid.isPit(p.data.instances[b].loc) then 1 else 0)
+	eq(placed, 1, "exactly one of the overlapping slabs should stay installed")
+	check(p.data.instances[c].loc == nil and p.data.instances[d].loc == nil, "orphaned or malformed items were not returned to carried")
+	check(PitGrid.validate(p.data.instances, F), "the repaired layout is still invalid")
+end)
+
+test("Pit commands reject stale, malformed, unauthorized and duplicate requests", function()
+	local s, p, u = pitEnv()
+	local me, other = { UserId = 1 }, { UserId = 2 }
+	local inPit, rate = true, true
+	local api = {
+		profileOf = function(pl)
+			return if pl == me then p else nil
+		end,
+		transact = function(reason, build)
+			return Transactions.run(s, reason, build)
+		end,
+		inPit = function()
+			return inPit
+		end,
+		rateOk = function()
+			return rate
+		end,
+	}
+	local function call(cmd, args, who)
+		return PitService.handle(api, who or me, cmd, args)
+	end
+	local rev = p.data.pit.rev
+	local good = { uid = u.test, rev = rev, x = 0, y = 0, z = 0, rot = 0 }
+	local before = Util.deepCopy(p.data)
+	local cases = {
+		{ "explode", good, "badCommand" },
+		{ "place", nil, "badArgs" },
+		{ "place", good, "noProfile", other },
+		{ "place", { uid = u.test, rev = rev - 1, x = 0, y = 0, z = 0, rot = 0 }, "stale" },
+		{ "place", { uid = 5, rev = rev, x = 0, y = 0, z = 0, rot = 0 }, "badArgs" },
+		{ "place", { uid = "not-mine", rev = rev, x = 0, y = 0, z = 0, rot = 0 }, "notOwned" },
+		{ "place", { uid = u.test, rev = rev, x = 0, y = 0, z = 0, rot = 7 }, "badArgs" },
+		{ "place", { uid = u.test, rev = rev, x = "a", y = 0, z = 0, rot = 0 }, "badArgs" },
+		{ "move", good, "notInstalled" },
+		{ "unplace", good, "notInstalled" },
+		{ "retrieve", good, "notStored" },
+		{ "store", { uid = u.test, rev = rev, container = 9 }, "badArgs" },
+	}
+	for i, c in cases do
+		local r = call(c[1], c[2], c[4])
+		check(r.ok == false and r.err == c[3], "case " .. i .. ": expected " .. c[3] .. ", got " .. tostring(r.err))
+	end
+	inPit = false
+	eq(call("place", good).err, "notInYourPit", "outside the bay")
+	inPit, rate = true, false
+	eq(call("place", good).err, "rateLimited", "rate limit")
+	rate = true
+	eq(p.data, before, "refused requests changed the profile")
+	local r = call("place", good)
+	check(r.ok and r.rev == rev + 1, "a valid request failed: " .. tostring(r.err))
+	local again = call("place", { uid = u.test, rev = r.rev, x = 3, y = 0, z = 3, rot = 0 })
+	eq(again.err, "notCarried", "a duplicate install of the same item")
+	local overlap = call("place", { uid = u.test2, rev = r.rev, x = 1, y = 0, z = 0, rot = 0 })
+	check(overlap.ok == false and p.data.instances[u.test2].loc == nil, "an overlapping request was applied")
+	local c1 = call("place", { uid = u.cab, rev = p.data.pit.rev, x = 5, y = 0, z = 5, rot = 0 })
+	local c2 = call("store", { uid = u.bound, rev = p.data.pit.rev, container = u.cab })
+	check(c1.ok and c2.ok, "placing a cabinet and storing an item failed")
+	eq(call("unplace", { uid = u.cab, rev = p.data.pit.rev }).err, "containerNotEmpty", "removing a non-empty container")
+end)
+
+test("spatial context lists neighbours, above and below", function()
+	local s, p, u = pitEnv()
+	check(locate(s, p, u.slab, at(0, 0, 0)), "slab")
+	check(locate(s, p, u.test, at(0, 0, 1)), "on top")
+	check(locate(s, p, u.test2, at(2, 0, 0)), "beside")
+	local ctx = PitGrid.spatialContext(p.data.instances, F)
+	check(ctx[u.slab].neighbors[u.test2] and ctx[u.test2].neighbors[u.slab], "side neighbours")
+	check(ctx[u.slab].above[u.test] and ctx[u.test].below[u.slab], "vertical neighbours")
+	check(not ctx[u.test].neighbors[u.test2], "items on different layers are not side neighbours")
 end)
 
 ---------------------------------------------------------------- runner

@@ -9,6 +9,7 @@
 -- catch the same item appearing in two profiles.
 local HttpService = game:GetService("HttpService")
 local Util = require(game:GetService("ReplicatedStorage"):WaitForChild("Economy"):WaitForChild("Util"))
+local PitGrid = require(game:GetService("ReplicatedStorage"):WaitForChild("Economy"):WaitForChild("PitGrid"))
 local Migrations = require(script.Parent.Migrations)
 
 local Store = {}
@@ -37,6 +38,7 @@ function Store.new(opts)
 	self.onLost = opts.onLost
 	self.onChanged = opts.onChanged
 	self.log = opts.log or function() end
+	self.pitConfig = opts.pitConfig -- nil = Balance.Pit
 	self.loaded = {} -- [key] = profile
 	self.loading = {} -- [key] = true while a load is in flight
 	self.uidOwner = {} -- [uid] = profile
@@ -72,6 +74,11 @@ local function scan(self, profile)
 		else
 			self.uidOwner[uid] = profile
 		end
+	end
+	-- Pit layout: anything that no longer fits the rules goes back to carried (never deleted)
+	for _, uid in PitGrid.repair(d.instances, self.R, self.pitConfig) do
+		self.log("PitItemReturned", { key = profile.key, uid = uid })
+		moved += 1
 	end
 	return moved
 end
