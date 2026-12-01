@@ -19,6 +19,8 @@ local Util = require(Economy.Util)
 local Params = require(ReplicatedStorage:WaitForChild("ModeHub"):WaitForChild("Shared"):WaitForChild("Params"))
 local Loot = require(script.Parent.Loot)
 local DevCommands = require(script.Parent.DevCommands)
+local PitEffects = require(Economy.PitEffects)
+local PitService = require(script.Parent.PitService) -- authoritative, revision-cached Pit effects (Milestone 4)
 
 local G = {}
 G.rng = Random.new()
@@ -107,7 +109,8 @@ local function newState(now: number)
 		slamLand = nil,
 		capNoticeT = -math.huge,
 		nextFighterSearch = 0,
-		stats = { t0 = now, gathers = 0, currency = 0, resources = 0, items = 0 },
+		stats = { t0 = now, gathers = 0, currency = 0, resources = 0, items = 0, bonus = 0 },
+		carry = {}, -- fractional Pit bonus carried to the next reward of the same id (D-033)
 	}
 end
 
@@ -180,11 +183,16 @@ local function collect(player: Player, ps, profile, n, now: number)
 	end
 	local rewards = Loot.roll(R.LootTables:get(n.def.loot), G.rng)
 	local reason = "gather:" .. n.def.id
+	-- Pit bonus (Milestone 4): extra quantity of the same rewards; drop odds, gates and timers are unchanged
+	local carryBefore = table.clone(ps.carry)
+	local bonus = PitEffects.gatherBonus(rewards, PitService.effectsFor(profile).totals, ps.carry)
 	if not Loot.isEmpty(rewards) then
 		local okTx, res = Service.transact(reason, function(tx)
 			Loot.apply(tx, profile, rewards, reason)
+			Loot.apply(tx, profile, bonus, reason .. ":pit") -- separate ledger lines for the bonus
 		end)
 		if not okTx then
+			ps.carry = carryBefore -- nothing was granted, so nothing is carried either
 			ps.ready[n.id] = now + 2 -- brief back-off, then it may be tried again
 			send(player, { kind = "failed", nodeId = n.id, reason = tostring(res) })
 			return
@@ -201,7 +209,13 @@ local function collect(player: Player, ps, profile, n, now: number)
 		st.resources += v
 	end
 	st.items += #rewards.items
-	send(player, { kind = "collected", nodeId = n.id, readyAt = ps.ready[n.id], rewards = rewards, name = n.def.name })
+	for _, v in bonus.currencies do
+		st.bonus += v
+	end
+	for _, v in bonus.stacks do
+		st.bonus += v
+	end
+	send(player, { kind = "collected", nodeId = n.id, readyAt = ps.ready[n.id], rewards = rewards, bonus = bonus, name = n.def.name })
 end
 
 local function step()
@@ -284,6 +298,7 @@ function G.start(service)
 			currencyPerMin = st.currency / minutes,
 			resourcesPerMin = st.resources / minutes,
 			items = st.items,
+			pitBonus = st.bonus, -- actual extra quantity granted by Pit effects this session
 			minutes = minutes,
 		}
 	end)

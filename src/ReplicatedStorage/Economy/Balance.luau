@@ -18,6 +18,16 @@ return table.freeze({
 		CommandPerSecond = 5, -- and sustained per second
 		AccessMargin = 6, -- studs outside your bay that still count as being in your Pit
 	}),
+	-- Pit effects (Milestone 4, D-031). All numbers EXPERIMENTAL. Bonuses are in percentage points (pp) of a
+	-- gathering reward: +10 pp Teacup Shard yield = +10 % of the Teacup Shards each gather gives.
+	Effects = table.freeze({
+		LocalCap = 100, -- % : sum of local amplifiers on one producer
+		GlobalCap = 25, -- % : sum of global amplifiers on one producer
+		StatCap = 150, -- pp : total bonus for one gathering stat
+		MaxRadius = 6, -- cells
+		-- tags an effect may filter on
+		Tags = table.freeze({ "industrial", "agricultural", "commercial", "storage", "structure" }),
+	}),
 	Gather = table.freeze({
 		MaxPerMinute = 40, -- gathering spots one player may collect in any 60 s window
 		SlamLandWindow = 0.5, -- s after a Slam lands during which it can open a slam-gated spot

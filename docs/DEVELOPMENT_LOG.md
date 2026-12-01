@@ -6,6 +6,102 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Milestone 4, slice 1: Pit effects, build usability and Tea Garden bonus (Issue #3)
+
+Assignment: [Issue #3](https://github.com/1ostdata/Game-Project/issues/3). Architecture proposal posted first and
+approved by the creative director (D-031..D-034). Branch `claude/milestone-4`, **stacked on `claude/milestone-3`
+(PR #2, still unmerged)**. Not merged anywhere.
+
+**What players get**
+
+- **Items that do things** (experimental numbers): Hatter's Kettle +10 pp Teacup Shard yield; Melting Clock
+  +40 % to producers directly beneath it; Mushroom Lamp +20 % to touching agricultural items; Red Queen's Tower
+  +10 % to everything (weak, capped). New dev-only prototypes: Tick-Tock Gearworks (+8 pp Clockwork Gear,
+  +50 % with 2 industrial neighbours) and Teacup Press (+6 pp Marks). Cabinet and Slab: no effects; Founder's
+  Lantern: collectible. Swift and Bountiful work; Curious (and Bountiful on non-producers) shows as inactive.
+- **Tea Garden bonus**: your Pit adds extra quantity of the matching rewards, e.g. "+2 Teacup Shard (+1 Pit)".
+  Gates, timers, caps and drop odds are unchanged.
+- **Build mode**: tool indicator in the top bar, **H** help overlay, exact cells under the preview, support
+  squares on the layer below, precise refusal reasons (which item overlaps where, unsupported, outside, stale
+  revision), **predicted effect change before you click**, hover tooltips readable from the build camera,
+  inspector with produced / boosting / boosted-by effects, **P** effects summary (base vs final per reward,
+  items not contributing and why), **Up/Down + Enter** to pick from the carried list.
+- **Safety**: placing or moving an item onto any ball is refused ("a ball is in the way"), so building never
+  pushes anyone. Build mode closes cleanly whenever you leave the bay, die, respawn or lose your ball.
+- **Bays**: with all bays busy, a player waits in line ("you are #N in line") and gets the next freed bay.
+
+**How it works**
+
+- `PitEffects` (shared, pure): stages own -> local (cap +100 %) -> global (cap +25 %) -> per-stat total
+  (cap +150 pp); amplifiers never amplify amplifiers; everything iterated in sorted UID order; a multi-cell
+  neighbour counts once; radius = 3D Chebyshev distance between closest cells; full breakdown with reasons.
+- Server authority: `PitService.effectsFor(profile)` caches the evaluation per layout revision; `Gathering`
+  uses it. Bonus = reward quantity x pp / 100 with the fraction carried per reward (D-033); base and bonus are
+  one transaction with separate ledger lines; if the transaction fails, the carry is restored.
+- Client previews call the same evaluator on a copy of the latest snapshot; nothing is mutated or minted.
+- Semantic effect validation at load (known kinds/targets/tags, real reward stats, ranges, no NaN/inf).
+- `PitGrid.ballHitsItem` + `PitService` `ballBlocks` check (all fighters and test dummies).
+- Bay waiting line: pure `claimBay` / `releaseBay`; `Service.refresh(player)` pushes position updates.
+
+**Files**
+
+- New: `ReplicatedStorage/Economy/PitEffects`.
+- Changed: `Balance` (`Effects`), `Defs/Items/PitItems` (effects; 2 prototypes), `Validate` (`effects`),
+  `Registries` (effect validation), `PitGrid` (overlap names the other item; `ballHitsItem`), `PitService`
+  (ball check, bay queue, effects cache, compare tool, kit), `Service` (`refresh`), `Gathering` (bonus),
+  `GatherClient` (bonus in toasts), `PitClient` (build UX), `DevPanel` (Compare button, Pit bonus stat), `Tests`.
+
+**Configuration**: `Balance.Effects` = `LocalCap` 100, `GlobalCap` 25, `StatCap` 150, `MaxRadius` 6, `Tags`.
+Item effect magnitudes in `Defs/Items/PitItems`. Compare workload `PitService.WORKLOAD` (100 gathers).
+
+**Developer controls**: dev panel **Compare Pit layouts** (your Pit and 3 fixtures under the same simulated
+workload: pp per stat, expected bonus per 100 gathers, per cell; grants nothing); **Grant Pit kit** now includes
+4 Hatter's Kettles; the gathering line shows "+N from Pit". `PitService.debugBayCap(n)` for bay tests.
+
+**Fixture results** (same items: 4 Kettles, Clock, Lamp, Tower, Slab; estimates, not balance claims):
+A. Spread out +44.0 pp (only the Tower's global applies); B. Clock over a 2x2 of Kettles +63.8 pp (vertical
+stacking); C. Lamp in a ring of Kettles +52.8 pp (flat, keeps upper layers free).
+
+**Tests (actual results)**: 53 automated tests pass (36 earlier + 17 new: semantic validation, deterministic
+order, multi-cell dedupe, rotation/layers, tag and radius filters, non-recursive amplification and caps,
+stored/carried emit nothing, conditions, modifiers incl. inactive notes, preview without mutation, cache by
+revision, two profiles never share effects, rounding carry, failed reward transaction, ball blocks placement,
+bay waiting line, fixtures). Mutation checks: removing the rounding carry fails the rounding test; removing
+the revision cache fails the cache test.
+
+**Playtest (actual results)**
+
+- Placing onto the cell where the ball sat was refused ("a ball is in the way").
+- Built 4 Kettles + Clock on top + Lamp: +65.76 pp Teacup Shard yield from the actual rolled modifiers
+  (Bountiful +2 and Swift +14 % on two Kettles, Swift +15 % on the Clock); the summary panel matched.
+- Tea Garden: 19 token gathers gave 24 base shards + **15 Pit bonus shards** (exact 15.8; 0.8 carried); the
+  inventory rose by exactly 39; Marks got no bonus (no Marks producer); the ledger showed separate lines.
+- Keyboard: Down, Down, Enter picked the third carried item; H showed help; the top bar showed the tool.
+- Placing the Tower: the preview said +7.5 pp; after the click the total went 65.76 -> 73.26 (+7.50).
+- Hover tooltip over the Clock showed name, rarity, modifiers, footprint, cell/layer/rotation and its effect.
+- Compare tool: 3 fixtures + current layout; transaction count unchanged (nothing granted). Clean exit.
+- Verification: all 79 scripts in the place match `src/` byte-for-byte; the 46 ModeHub scripts are unchanged
+  (same combined hash as Milestone 3). Place saved (version 92, then again after this export).
+
+**Not verified / limitations**
+
+- Two players at once and the live bay waiting line (needs 5 players; the queue logic is unit-tested).
+  Manual checklist: (1) fill all bays, (2) a new player sees "#1 in line" in the Pit Hall, (3) a bay owner
+  leaves, (4) the waiting player gets that bay and its sign; (5) each player's bonus comes only from their Pit.
+- Clicking items in the scrolling inventory list (Studio input injection limit); keyboard selection works.
+- Death/respawn exit path was not triggered live (covered by the same "ball no longer in the bay" check that
+  was tested by leaving the bay).
+- Real DataStore saving (O-006). The rounding carry is per session (not saved).
+- Deferred from the issue: inventory filtering, batch/swap placement, undo, connection lines/volumes,
+  directional (facing) targets, bays created on demand.
+
+**Decisions still open**: O-003, O-006, O-010..O-015 (unchanged); effect numbers are experimental.
+
+**Next step**: creative director playtest of the effects and bonus numbers; then the remaining Issue #3 items or
+the next milestone.
+
+---
+
 ## 2026-12-01 — Milestone 3: The Pit, first playable construction prototype (Issue #1)
 
 Assignment: [Issue #1](https://github.com/1ostdata/Game-Project/issues/1) (ChatGPT's specification). Branch

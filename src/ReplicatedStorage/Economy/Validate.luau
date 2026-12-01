@@ -5,8 +5,9 @@ local Balance = require(script.Parent.Balance)
 
 local V = {}
 V.KINDS = table.freeze({ resource = true, pitItem = true, equipment = true })
--- effect scopes reserved for the synergy engine (D-009); shape-checked only in Milestone 3
-V.EFFECT_KINDS = table.freeze({ ["local"] = true, spatial = true, global = true, vertical = true, conditional = true, transformative = true })
+-- Pit effects (Milestone 4): kinds and amplifier targets the engine understands
+V.EFFECT_KINDS = table.freeze({ produce = true, amplify = true })
+V.AMPLIFY_TARGETS = table.freeze({ self = true, adjacent = true, above = true, below = true, radius = true, global = true })
 
 local RARITY = {}
 for _, r in Balance.Rarities do
@@ -117,13 +118,88 @@ function V.item(def, modifiers): (boolean, string?)
 		end
 	end
 	if def.effects ~= nil then
-		if type(def.effects) ~= "table" then
-			return false, id .. ": effects must be a list"
+		if def.kind ~= "pitItem" or type(def.effects) ~= "table" or #def.effects ~= (function()
+			local n = 0
+			for _ in def.effects do
+				n += 1
+			end
+			return n
+		end)() then
+			return false, id .. ": effects must be a list on a Pit item"
 		end
 		for _, e in def.effects do
 			if type(e) ~= "table" or not V.EFFECT_KINDS[e.kind] then
 				return false, id .. ": unknown effect kind " .. tostring(type(e) == "table" and e.kind)
 			end
+		end
+	end
+	return true
+end
+
+local function finite(n): boolean
+	return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+local function knownTags(tags): (boolean, string?)
+	if tags == nil then
+		return true
+	end
+	if type(tags) ~= "table" or #tags == 0 then
+		return false, "tags must be a non-empty list"
+	end
+	for _, t in tags do
+		if not table.find(Balance.Effects.Tags, t) then
+			return false, "unknown tag " .. tostring(t)
+		end
+	end
+	return true
+end
+
+-- Semantic check of an item's effects (needs the full registries: produced stats must be real rewards).
+function V.effects(def, R): (boolean, string?)
+	if def.effects == nil then
+		return true
+	end
+	local id = def.id
+	for i, e in def.effects do
+		local where = id .. " effect " .. i .. ": "
+		if e.kind == "produce" then
+			local reward = type(e.stat) == "string" and e.stat:match("^yield%.(.+)$")
+			local item = reward and R.Items:get(reward)
+			if not reward or not (R.Currencies:get(reward) or (item and item.stackable)) then
+				return false, where .. "stat must be yield.<currency or stackable resource>"
+			end
+			if not finite(e.base) or e.base <= 0 or e.base > 100 then
+				return false, where .. "base must be in (0, 100] pp"
+			end
+		elseif e.kind == "amplify" then
+			if not V.AMPLIFY_TARGETS[e.target] then
+				return false, where .. "unknown target " .. tostring(e.target)
+			end
+			if not finite(e.percent) or e.percent <= 0 or e.percent > 200 then
+				return false, where .. "percent must be in (0, 200]"
+			end
+			if e.target == "radius" then
+				if not posWhole(e.radius) or e.radius > Balance.Effects.MaxRadius then
+					return false, where .. "radius must be a whole number 1.." .. Balance.Effects.MaxRadius
+				end
+			end
+			local ok, err = knownTags(e.tags)
+			if not ok then
+				return false, where .. err
+			end
+			if e.condition ~= nil then
+				local c = e.condition
+				if type(c) ~= "table" or not posWhole(c.minNeighbors) or c.minNeighbors > 12 then
+					return false, where .. "condition needs minNeighbors 1..12"
+				end
+				local okT, errT = knownTags(c.tags)
+				if not okT then
+					return false, where .. "condition " .. errT
+				end
+			end
+		else
+			return false, where .. "unknown kind"
 		end
 	end
 	return true

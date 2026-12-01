@@ -111,7 +111,9 @@ function PG.validate(instances, R, cfg)
 				for _, c in PG.cells(def, loc) do
 					local k = key(c.x, c.y, c.z)
 					if occ[k] then
-						return false, def.name .. " would overlap another item"
+						local other = installed[occ[k]]
+						return false, def.name .. " would overlap " .. (if other then other.def.name else "another item")
+							.. string.format(" at cell %d,%d layer %d", c.x, c.z, c.y)
 					end
 					occ[k] = uid
 				end
@@ -252,6 +254,17 @@ function PG.worldSize(def, cfg): Vector3
 	cfg = cfg or Balance.Pit
 	local f = def.footprint
 	return Vector3.new(f.x * cfg.CellStuds - 0.3, f.h * cfg.LayerStuds - 0.15, f.z * cfg.CellStuds - 0.3)
+end
+
+-- Would a ball (centre p in bay-local studs, radius r) intersect the cells an item at loc would fill?
+function PG.ballHitsItem(def, loc, p: Vector3, r: number, cfg): boolean
+	cfg = cfg or Balance.Pit
+	local fx, fz, h = PG.footprint(def, loc.rot)
+	local c, l = cfg.CellStuds, cfg.LayerStuds
+	local minV = Vector3.new(loc.x * c, loc.y * l, loc.z * c)
+	local maxV = Vector3.new((loc.x + fx) * c, (loc.y + h) * l, (loc.z + fz) * c)
+	local q = p:Max(minV):Min(maxV) -- closest point of the box to the ball centre
+	return (q - p).Magnitude < r
 end
 
 -- The cell under a world point (may be outside the Pit).

@@ -102,15 +102,20 @@ local function toast(text: string, color: Color3?)
 	end)
 end
 
-local function describe(rewards): string
+local function describe(rewards, bonus): string
 	local parts = {}
+	bonus = bonus or {}
+	local function extra(map, id): string
+		local b = map and map[id]
+		return if b and b > 0 then string.format(" (+%d Pit)", b) else ""
+	end
 	for id, n in rewards.currencies or {} do
 		local c = R.Currencies:get(id)
-		table.insert(parts, string.format("+%d %s", n, c and c.name or id))
+		table.insert(parts, string.format("+%d %s%s", n, c and c.name or id, extra(bonus.currencies, id)))
 	end
 	for id, n in rewards.stacks or {} do
 		local d = R.Items:get(id)
-		table.insert(parts, string.format("+%d %s", n, d and d.name or id))
+		table.insert(parts, string.format("+%d %s%s", n, d and d.name or id, extra(bonus.stacks, id)))
 	end
 	for _, id in rewards.items or {} do
 		local d = R.Items:get(id)
@@ -131,7 +136,7 @@ remote.OnClientEvent:Connect(function(msg)
 	elseif msg.kind == "collected" then
 		hiddenUntil[msg.nodeId] = msg.readyAt
 		local hasItem = msg.rewards and msg.rewards.items and #msg.rewards.items > 0
-		toast((msg.name or "Collected") .. ":  " .. describe(msg.rewards or {}), if hasItem then Color3.fromRGB(255, 214, 110) else nil)
+		toast((msg.name or "Collected") .. ":  " .. describe(msg.rewards or {}, msg.bonus), if hasItem then Color3.fromRGB(255, 214, 110) else nil)
 	elseif msg.kind == "capped" then
 		toast("Gathering limit reached for this minute", Color3.fromRGB(255, 170, 150))
 	elseif msg.kind == "failed" then

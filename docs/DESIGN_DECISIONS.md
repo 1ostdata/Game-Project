@@ -54,6 +54,10 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | D-027 | (was O-004) One place for now; split into several places later. |
 | D-028 | (was O-005) Our own session-locked profile store (built in Milestone 1). |
 | D-030 | (2026-12-01) Milestone 2 approved as proposed, with the engineering defaults: gathering spots are per-player, each on its own timer (was O-007); players reach the region by a bridge/ramp from the Sandbox with no ModeHub code change (was O-008); placeholder region theme "The Tea Garden" (was O-009). |
+| D-031 | (2026-12-01, Milestone 4 / Issue #3) Effect stacking v1 approved: own output = (base + Bountiful) x (1 + Swift %), then local amplifiers summed (cap +100 %), then global amplifiers (cap +25 %); each gathering stat capped at +150 percentage points. Amplifiers amplify producers only, never other amplifiers. Caps and magnitudes remain experimental numbers in `Balance.Effects`. |
+| D-032 | (Milestone 4) Experimental item roles approved: Hatter's Kettle produces Teacup Shard yield; Melting Clock amplifies producers directly below it; Mushroom Lamp amplifies adjacent agricultural items; Red Queen's Tower is a weak global amplifier; Looking-Glass Cabinet and Checkerboard Slab have no effects; Founder's Lantern is a non-functional collectible; two dev-grant-only prototypes (Tick-Tock Gearworks, Teacup Press). Numbers are experimental. |
+| D-033 | (Milestone 4) Small gathering bonuses round by carrying the fraction to the player's next pickup of the same reward (no extra randomness). |
+| D-034 | (Milestone 4) Pit bays: a waiting line now (next free bay assigned automatically); bays created on demand are a later option. |
 | D-029 | Collaboration: ChatGPT handles game design, research, creative direction support and functional specifications; Claude handles technical implementation, testing and debugging. Approved design documentation is the authoritative source of requirements. Shared repository: `1ostdata/Game-Project`. |
 
 ## Approved
