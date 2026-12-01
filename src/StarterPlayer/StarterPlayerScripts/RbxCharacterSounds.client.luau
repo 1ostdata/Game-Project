@@ -1,0 +1,2 @@
+-- Intentionally empty: overrides Roblox's default character sound script so the game plays no footstep /
+-- jump / landing sounds.

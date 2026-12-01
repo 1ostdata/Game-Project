@@ -1,0 +1,27 @@
+# Roblox Studio lock and backup files
+*.rbxl.lock
+*.rbxlx.lock
+*.rbxl.bak
+*.rbxlx.bak
+
+# Rojo / tooling output
+sourcemap.json
+/build/
+*.log
+
+# Secrets: never commit credentials, API keys, cookies or tokens
+.env
+.env.*
+*.pem
+*.key
+**/secrets/
+**/*.cookie
+.ROBLOSECURITY*
+opencloud*.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/settings.json
+.idea/

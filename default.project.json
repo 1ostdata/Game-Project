@@ -1,0 +1,35 @@
+{
+  "name": "Game-Project",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "$className": "ReplicatedStorage",
+      "$ignoreUnknownInstances": true,
+      "ModeHub": { "$path": "src/ReplicatedStorage/ModeHub" },
+      "ModeHubTestTools": { "$path": "src/ReplicatedStorage/ModeHubTestTools" },
+      "Economy": { "$path": "src/ReplicatedStorage/Economy" }
+    },
+    "ServerScriptService": {
+      "$className": "ServerScriptService",
+      "$ignoreUnknownInstances": true,
+      "ModeHub": { "$path": "src/ServerScriptService/ModeHub" },
+      "Economy": { "$path": "src/ServerScriptService/Economy" }
+    },
+    "ServerStorage": {
+      "$className": "ServerStorage",
+      "$ignoreUnknownInstances": true,
+      "ModeHubTestTools": { "$path": "src/ServerStorage/ModeHubTestTools" }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "$ignoreUnknownInstances": true,
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "$ignoreUnknownInstances": true,
+        "ModeHub": { "$path": "src/StarterPlayer/StarterPlayerScripts/ModeHub" },
+        "Economy": { "$path": "src/StarterPlayer/StarterPlayerScripts/Economy" },
+        "RbxCharacterSounds": { "$path": "src/StarterPlayer/StarterPlayerScripts/RbxCharacterSounds.client.luau" }
+      }
+    }
+  }
+}

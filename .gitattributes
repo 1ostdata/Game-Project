@@ -1,0 +1,9 @@
+# Keep scripts byte-identical to Roblox Studio (LF line endings) on every machine.
+*.luau text eol=lf
+*.lua text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+
+# Binary Roblox files
+*.rbxl binary
+*.rbxm binary
