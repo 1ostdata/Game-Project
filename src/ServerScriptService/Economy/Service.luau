@@ -131,6 +131,14 @@ local function queueSync(profile)
 	task.delay(ServerConfig.SyncMinInterval, flushSync, profile)
 end
 
+-- Push a fresh snapshot to the player soon (e.g. their Pit bay or place in line changed).
+function Service.refresh(player: Player)
+	local p = profiles[player]
+	if p then
+		queueSync(p)
+	end
+end
+
 function Service.getProfile(player: Player)
 	local p = profiles[player]
 	return if p and p.status == "active" then p else nil

@@ -150,6 +150,7 @@ local ACTIONS = {
 	{ label = function() return "Grant Pit kit" end, go = function() run("grantPitKit", {}, "Grant one of every Pit item") end },
 	{ label = function() return "Reset my Pit" end, go = function() run("pitReset", {}, "Return every Pit item to the inventory") end },
 	{ label = function() return "Inspect Pit" end, go = function() run("pitInspect", {}, "Inspect Pit") end },
+	{ label = function() return "Compare Pit layouts" end, go = function() run("pitCompare", {}, "Compare Pit layouts") end },
 	{ label = function() return "Wipe my profile" end, go = function()
 		if os.clock() < wipeArmedUntil then
 			wipeArmedUntil = 0
@@ -198,8 +199,8 @@ local function render(snap)
 	)
 	local g = snap.gathering
 	if g then
-		summary.Text ..= string.format("\ngathering this session: %d spots taken (%d in world)  ·  %.1f %s/min  ·  %.1f resources/min  ·  %d items",
-			g.gathers, g.spots, g.currencyPerMin, (firstCurrency() and firstCurrency().name or "currency"), g.resourcesPerMin, g.items)
+		summary.Text ..= string.format("\ngathering this session: %d spots taken (%d in world)  ·  %.1f %s/min  ·  %.1f resources/min  ·  %d items  ·  +%d from Pit",
+			g.gathers, g.spots, g.currencyPerMin, (firstCurrency() and firstCurrency().name or "currency"), g.resourcesPerMin, g.items, g.pitBonus or 0)
 	end
 	for _, c in list:GetChildren() do
 		if c:IsA("GuiObject") then

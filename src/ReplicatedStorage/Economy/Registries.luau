@@ -27,6 +27,7 @@ for _, def in R.Modifiers:list() do
 end
 for _, def in R.Items:list() do
 	assert(Validate.item(def, R.Modifiers))
+	assert(Validate.effects(def, R))
 end
 for _, def in R.LootTables:list() do
 	assert(Validate.lootTable(def, R))

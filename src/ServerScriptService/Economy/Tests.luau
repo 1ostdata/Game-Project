@@ -21,6 +21,7 @@ local Loot = require(Server.Loot)
 local Gathering = require(Server.Gathering)
 local PitGrid = require(Economy.PitGrid)
 local PitService = require(Server.PitService)
+local PitEffects = require(Economy.PitEffects)
 
 local Tests = {}
 local cases = {}
@@ -68,8 +69,8 @@ local function env()
 	e.advance = function(s)
 		now += s
 	end
-	e.store = function(jobId)
-		return ProfileStore.new({ adapter = e.adapter, registries = F, jobId = jobId or "A", clock = e.clock, wait = function() end, config = CFG })
+	e.store = function(jobId, registries)
+		return ProfileStore.new({ adapter = e.adapter, registries = registries or F, jobId = jobId or "A", clock = e.clock, wait = function() end, config = CFG })
 	end
 	return e
 end
@@ -779,6 +780,281 @@ test("spatial context lists neighbours, above and below", function()
 	check(ctx[u.slab].neighbors[u.test2] and ctx[u.test2].neighbors[u.slab], "side neighbours")
 	check(ctx[u.slab].above[u.test] and ctx[u.test].below[u.slab], "vertical neighbours")
 	check(not ctx[u.test].neighbors[u.test2], "items on different layers are not side neighbours")
+end)
+
+---------------------------------------------------------------- Pit effects (Milestone 4)
+local FE = { Currencies = Registry.new("Currency"), Items = Registry.new("Item"), Modifiers = Registry.new("Modifier") }
+FE.Currencies:register({ id = "cur.test", name = "Test Coin" })
+FE.Modifiers:register({ id = "mod.swift", name = "Swift", stat = "productionSpeed", unit = "percent", min = 5, max = 15, step = 1, weight = 1, appliesTo = { "pitItem" } })
+FE.Modifiers:register({ id = "mod.bountiful", name = "Bountiful", stat = "outputBonus", unit = "flat", min = 1, max = 3, step = 1, weight = 1, appliesTo = { "pitItem" } })
+FE.Modifiers:register({ id = "mod.curious", name = "Curious", stat = "discoveryChance", unit = "percent", min = 2, max = 6, step = 1, weight = 1, appliesTo = { "pitItem" } })
+FE.Items:register({ id = "res.test", name = "Test Resource", kind = "resource", stackable = true, tradable = true, rarity = "common" })
+local function pitDef(id, x, z, h, tags, effects, extra)
+	local d = { id = id, name = id, kind = "pitItem", stackable = false, tradable = true, rarity = "common", footprint = { x = x, z = z, h = h },
+		tags = tags, effects = effects, modifierSlots = { min = 0, max = 3 }, modifierPool = { "mod.swift", "mod.bountiful", "mod.curious" } }
+	for k, v in extra or {} do
+		d[k] = v
+	end
+	FE.Items:register(d)
+end
+pitDef("e.prod", 1, 1, 1, { "agricultural" }, { { kind = "produce", stat = "yield.res.test", base = 10 } })
+pitDef("e.prod2", 2, 1, 1, { "industrial" }, { { kind = "produce", stat = "yield.res.test", base = 5 } })
+pitDef("e.below", 2, 2, 1, { "industrial" }, { { kind = "amplify", target = "below", percent = 40 } })
+pitDef("e.adj", 1, 1, 2, { "agricultural" }, { { kind = "amplify", target = "adjacent", tags = { "agricultural" }, percent = 20 } })
+pitDef("e.glob", 1, 1, 1, { "commercial" }, { { kind = "amplify", target = "global", percent = 10 } })
+pitDef("e.rad", 1, 1, 1, { "commercial" }, { { kind = "amplify", target = "radius", radius = 2, percent = 30 } })
+pitDef("e.cond", 1, 1, 1, { "industrial" }, { { kind = "produce", stat = "yield.cur.test", base = 8 },
+	{ kind = "amplify", target = "self", percent = 50, condition = { minNeighbors = 2, tags = { "industrial" } } } })
+pitDef("e.cab", 1, 1, 2, { "storage" }, nil, { storage = { slots = 2 } })
+
+local OPEN = { Size = { x = 6, z = 6, layers = 4 }, Support = "none", CellStuds = 8, LayerStuds = 6 } -- geometry without support rules
+local CAPS = { LocalCap = 100, GlobalCap = 25, StatCap = 150 }
+local function I(def, x, z, y, rot, mods)
+	return { def = def, loc = { kind = "pit", x = x, z = z, y = y or 0, rot = rot or 0 }, mods = mods or {} }
+end
+local function ev(map)
+	return PitEffects.evaluate(map, FE, OPEN, CAPS)
+end
+local function near(a, b, msg)
+	if type(a) ~= "number" or math.abs(a - b) > 1e-6 then
+		error((msg or "value") .. ": got " .. tostring(a) .. ", expected " .. tostring(b), 2)
+	end
+end
+
+test("effect definitions are validated semantically", function()
+	local function item(effects)
+		return { id = "pit.v", name = "V", kind = "pitItem", effects = effects }
+	end
+	check(Validate.effects(item({ { kind = "produce", stat = "yield.res.test", base = 10 } }), FE), "a valid producer was refused")
+	local bad = {
+		{ { kind = "explode" } },
+		{ { kind = "produce", stat = "yield.e.prod", base = 10 } },
+		{ { kind = "produce", stat = "res.test", base = 10 } },
+		{ { kind = "produce", stat = "yield.res.test", base = 0 / 0 } },
+		{ { kind = "produce", stat = "yield.res.test", base = 0 } },
+		{ { kind = "amplify", target = "global", percent = math.huge } },
+		{ { kind = "amplify", target = "sideways", percent = 10 } },
+		{ { kind = "amplify", target = "radius", percent = 10 } },
+		{ { kind = "amplify", target = "radius", radius = 99, percent = 10 } },
+		{ { kind = "amplify", target = "adjacent", percent = 10, tags = { "wizardry" } } },
+		{ { kind = "amplify", target = "self", percent = 10, condition = { minNeighbors = 0 } } },
+	}
+	for i, effects in bad do
+		check(not Validate.effects(item(effects), FE), "broken effect " .. i .. " was accepted")
+	end
+	for _, d in RealR.Items:list() do
+		local ok, err = Validate.effects(d, RealR)
+		check(ok, err)
+	end
+end)
+
+test("effect evaluation is deterministic regardless of order", function()
+	local entries = {
+		{ "u3", I("e.prod", 0, 0) }, { "u1", I("e.adj", 1, 0) }, { "u9", I("e.glob", 5, 5) },
+		{ "u2", I("e.prod2", 2, 2) }, { "u5", I("e.below", 2, 2, 1) }, { "u4", I("e.cond", 4, 0) },
+	}
+	local a, b = {}, {}
+	for _, e in entries do
+		a[e[1]] = Util.deepCopy(e[2])
+	end
+	for i = #entries, 1, -1 do
+		b[entries[i][1]] = Util.deepCopy(entries[i][2])
+	end
+	local ra, rb = ev(a), ev(b)
+	check(ra.ok, ra.err)
+	eq(ra.totals, rb.totals, "totals depend on order")
+	eq(#ra.breakdown, #rb.breakdown, "breakdown length")
+	for i = 1, #ra.breakdown do
+		eq(ra.breakdown[i].reason, rb.breakdown[i].reason, "breakdown order depends on insertion order")
+	end
+end)
+
+test("a multi-cell neighbour counts once", function()
+	local r = ev({ p = I("e.prod2", 0, 0), amp = I("e.below", 0, 0, 1) }) -- the 2x1 producer sits under two cells of the 2x2 Clock
+	near(r.totals["yield.res.test"], 5 * 1.4, "amplified once")
+	eq(r.items.amp.outgoing[1].hits, 1, "the amplifier should hit the producer once")
+end)
+
+test("rotation and layers decide which items are affected", function()
+	near(ev({ p = I("e.prod2", 2, 2, 0, 0), amp = I("e.below", 3, 1, 1) }).totals["yield.res.test"], 7, "rotation 0: under the amplifier")
+	near(ev({ p = I("e.prod2", 2, 2, 0, 1), amp = I("e.below", 3, 1, 1) }).totals["yield.res.test"], 5, "rotation 1: no longer under it")
+	near(ev({ p = I("e.prod2", 2, 2, 0, 0), amp = I("e.below", 3, 1, 2) }).totals["yield.res.test"], 5, "two layers up is not directly above")
+end)
+
+test("tag and radius filters", function()
+	local r = ev({ a = I("e.prod", 0, 0), lamp = I("e.adj", 1, 0), b = I("e.prod2", 2, 0) })
+	near(r.totals["yield.res.test"], 12 + 5, "the lamp should boost only the agricultural neighbour")
+	local r2 = ev({ amp = I("e.rad", 0, 0), near2 = I("e.prod", 2, 0), far3 = I("e.prod", 3, 0), up = I("e.prod", 1, 1, 2) })
+	near(r2.totals["yield.res.test"], 13 + 10 + 13, "radius 2 (Chebyshev, layers included) should reach distance 2 only")
+end)
+
+test("amplifiers never amplify amplifiers, and caps apply", function()
+	local r = ev({
+		p = I("e.prod", 2, 2), l1 = I("e.adj", 1, 2), l2 = I("e.adj", 3, 2), l3 = I("e.adj", 2, 1), l4 = I("e.adj", 2, 3),
+		rad = I("e.rad", 4, 4), g1 = I("e.glob", 0, 0), g2 = I("e.glob", 5, 0), g3 = I("e.glob", 0, 5),
+	})
+	local p = r.items.p.produces[1]
+	near(p.localPct, 110, "local sum before the cap")
+	near(p.localApplied, 100, "local cap")
+	near(p.globalApplied, 25, "global cap")
+	near(r.totals["yield.res.test"], 10 * 2 * 1.25, "final")
+	for _, uid in { "l1", "l2", "l3", "l4", "rad", "g1", "g2", "g3" } do
+		eq(#r.items[uid].incoming, 0, uid .. " was amplified")
+	end
+	local many = {}
+	for x = 0, 5 do
+		for z = 0, 2 do
+			many["p" .. x .. z] = I("e.prod", x, z)
+		end
+	end
+	local rm = ev(many) -- 18 producers x 10 pp = 180
+	near(rm.uncapped["yield.res.test"], 180, "uncapped")
+	near(rm.totals["yield.res.test"], 150, "per-stat cap")
+end)
+
+test("stored and carried items emit no effects", function()
+	local base = ev({ p = I("e.prod", 0, 0), g = I("e.glob", 3, 3) }).totals
+	local r = ev({
+		p = I("e.prod", 0, 0), g = I("e.glob", 3, 3), cab = I("e.cab", 5, 5),
+		storedG = { def = "e.glob", loc = { kind = "stored", ["in"] = "cab" }, mods = {} },
+		carriedG = { def = "e.glob", loc = nil, mods = {} },
+		carriedP = { def = "e.prod", loc = nil, mods = {} },
+	})
+	eq(r.totals, base, "stored or carried items changed the effects")
+end)
+
+test("conditional effects need enough matching neighbours", function()
+	near(ev({ c = I("e.cond", 0, 0), n1 = I("e.prod2", 1, 0) }).totals["yield.cur.test"], 8, "one industrial neighbour: inactive")
+	local r = ev({ c = I("e.cond", 0, 0), n1 = I("e.prod2", 1, 0), n2 = I("e.prod2", 0, 1) })
+	near(r.totals["yield.cur.test"], 12, "two industrial neighbours: active")
+	check(r.items.c.outgoing[1].active, "condition should report active")
+end)
+
+test("modifiers: Swift scales, Bountiful adds, Curious is inactive", function()
+	local r = ev({ p = I("e.prod", 0, 0, 0, 0, { { id = "mod.swift", value = 10 }, { id = "mod.bountiful", value = 2 }, { id = "mod.curious", value = 4 } }) })
+	near(r.totals["yield.res.test"], (10 + 2) * 1.1, "own output")
+	check(#r.items.p.notes == 1 and r.items.p.notes[1]:find("Curious") ~= nil, "Curious should be reported as inactive")
+	local r2 = ev({ amp = I("e.below", 0, 0, 0, 0, { { id = "mod.bountiful", value = 3 } }) })
+	check(#r2.items.amp.notes == 1 and r2.items.amp.notes[1]:find("Bountiful") ~= nil, "Bountiful on an amplifier should be reported as inactive")
+end)
+
+test("preview evaluation never mutates the layout", function()
+	local map = { p = I("e.prod", 0, 0), lamp = I("e.adj", 3, 3) }
+	local before = Util.deepCopy(map)
+	local current = ev(map)
+	local preview = Util.deepCopy(map)
+	preview.lamp.loc = { kind = "pit", x = 1, z = 0, y = 0, rot = 0 }
+	local after = ev(preview)
+	eq(map, before, "evaluation or preview changed the real layout")
+	near(PitEffects.diff(current, after)["yield.res.test"], 2, "preview delta")
+	eq(ev(map).totals, current.totals, "re-evaluating gave a different answer")
+end)
+
+test("Pit effects recompute only when the layout revision changes", function()
+	local s = env().store("A", RealR)
+	local p = assert(s:load("kEff"))
+	local _, res = tx(s, function(t)
+		t:grant(p, "pit.hatters_kettle")
+	end)
+	local first = PitService.effectsFor(p)
+	check(PitService.effectsFor(p) == first, "recomputed without a layout change")
+	check(tx(s, function(t)
+		t:locate(p, res.granted[1], { kind = "pit", x = 0, z = 0, y = 0, rot = 0 })
+	end), "place")
+	local second = PitService.effectsFor(p)
+	check(second ~= first, "not recomputed after the layout changed")
+	check((second.totals["yield.res.teacup_shard"] or 0) > 0, "an installed Hatter's Kettle should produce Teacup Shard yield")
+end)
+
+test("two profiles never share effects", function()
+	local s = env().store("A", RealR)
+	local a = assert(s:load("kShareA"))
+	local b = assert(s:load("kShareB"))
+	local _, res = tx(s, function(t)
+		t:grant(a, "pit.hatters_kettle")
+	end)
+	check(tx(s, function(t)
+		t:locate(a, res.granted[1], { kind = "pit", x = 0, z = 0, y = 0, rot = 0 })
+	end), "place")
+	check((PitService.effectsFor(a).totals["yield.res.teacup_shard"] or 0) > 0, "owner gets the effect")
+	check(next(PitService.effectsFor(b).totals) == nil, "another profile received effects it does not own")
+end)
+
+test("gathering bonus rounds by carrying fractions", function()
+	local carry = {}
+	local totals = { ["yield.res.test"] = 50 }
+	local granted = 0
+	for _ = 1, 3 do
+		local b = PitEffects.gatherBonus({ currencies = {}, stacks = { ["res.test"] = 1 }, items = {} }, totals, carry)
+		granted += b.stacks["res.test"] or 0
+	end
+	eq(granted, 1, "3 rewards of 1 at +50% should grant exactly 1 bonus")
+	near(carry["res.test"], 0.5, "carried fraction")
+	local b = PitEffects.gatherBonus({ currencies = { ["cur.test"] = 4 }, stacks = {}, items = {} }, { ["yield.cur.test"] = 25 }, {})
+	eq(b.currencies["cur.test"], 1, "4 at +25% = 1")
+	local rewards = { currencies = {}, stacks = { ["res.test"] = 3 }, items = {} }
+	local copy = Util.deepCopy(rewards)
+	local none = PitEffects.gatherBonus(rewards, {}, {})
+	check(next(none.stacks) == nil and next(none.currencies) == nil, "no Pit effects should mean no bonus")
+	eq(rewards, copy, "the base rewards were changed")
+end)
+
+test("a failed reward transaction grants neither base nor bonus", function()
+	local s = env().store()
+	local p = assert(s:load("kRewardFail"))
+	local before = Util.deepCopy(p.data)
+	local rewards = { currencies = { ["cur.test"] = 4 }, stacks = { ["res.test"] = 2 }, items = { "pit.not_real" } }
+	local bonus = PitEffects.gatherBonus(rewards, { ["yield.res.test"] = 100, ["yield.cur.test"] = 100 }, {})
+	check(not Transactions.run(s, "gather:test", function(t)
+		Loot.apply(t, p, rewards, "gather:test")
+		Loot.apply(t, p, bonus, "gather:test:pit")
+	end), "a reward with an unknown item was granted")
+	eq(p.data, before, "a failed reward changed the profile")
+end)
+
+test("a ball in the way blocks placement", function()
+	local def = F.Items:get("pit.slab") -- 2x2x1 = 16 x 16 x 6 studs from the cell corner
+	local loc = { kind = "pit", x = 0, z = 0, y = 0, rot = 0 }
+	check(PitGrid.ballHitsItem(def, loc, Vector3.new(8, 3, 8), 3.9, OPEN), "a ball inside the cells")
+	check(PitGrid.ballHitsItem(def, loc, Vector3.new(19, 3, 8), 3.9, OPEN), "a ball overlapping the edge")
+	check(not PitGrid.ballHitsItem(def, loc, Vector3.new(21, 3, 8), 3.9, OPEN), "a ball clear of the edge")
+	local s, p, u = pitEnv()
+	local api = {
+		profileOf = function() return p end,
+		transact = function(reason, build) return Transactions.run(s, reason, build) end,
+		inPit = function() return true end,
+		rateOk = function() return true end,
+		ballBlocks = function() return true end,
+	}
+	local r = PitService.handle(api, {}, "place", { uid = u.test, rev = p.data.pit.rev, x = 0, y = 0, z = 0, rot = 0 })
+	eq(r.err, "ballInTheWay", "placement over a ball")
+	check(p.data.instances[u.test].loc == nil, "the refused placement changed the item")
+end)
+
+test("the bay waiting line hands a freed bay to the next player", function()
+	local state = { bays = { "bay1", "bay2" }, bayOf = {}, waiting = {} }
+	local p1, p2, p3, p4 = {}, {}, {}, {}
+	eq(PitService.claimBay(state, p1), "bay1", "first player")
+	eq(PitService.claimBay(state, p2), "bay2", "second player")
+	eq(PitService.claimBay(state, p3), nil, "third player has no bay")
+	eq(PitService.claimBay(state, p4), nil, "fourth player has no bay")
+	check(state.waiting[1] == p3 and state.waiting[2] == p4, "waiting order")
+	local bay, nextPlayer = PitService.releaseBay(state, p1)
+	check(bay == "bay1" and nextPlayer == p3 and state.bayOf[p3] == "bay1", "the freed bay should go to the first in line")
+	check(#state.waiting == 1 and state.waiting[1] == p4, "the line should move up")
+	local b2, n2 = PitService.releaseBay(state, p4) -- leaving the line frees no bay
+	check(b2 == nil and n2 == nil and #state.waiting == 0, "leaving the line")
+end)
+
+test("fixture builds give different, valid outcomes", function()
+	local results = {}
+	for _, f in PitService.FIXTURES do
+		local sim = PitService.simulate(f.items)
+		check(sim.ok, f.name .. ": " .. tostring(sim.err))
+		table.insert(results, sim.totals["yield.res.teacup_shard"] or 0)
+	end
+	check(results[2] > results[1] and results[3] > results[1], "stacking and adjacency should beat spreading out")
+	check(results[2] ~= results[3], "the fixtures should differ")
 end)
 
 ---------------------------------------------------------------- runner
