@@ -17,6 +17,8 @@ local Transactions = require(Server.Transactions)
 local ModRoll = require(Server.ModRoll)
 local Uid = require(Server.Uid)
 local DevCommands = require(Server.DevCommands)
+local Loot = require(Server.Loot)
+local Gathering = require(Server.Gathering)
 
 local Tests = {}
 local cases = {}
@@ -416,6 +418,125 @@ test("dev commands reject unauthorized and malformed requests", function()
 	eq(p.data.currencies["cur.test"], 5, "the valid request was not applied")
 	check(DevCommands.handle(api, { UserId = 1 }, "grantCurrency", { id = "cur.test", n = 5 }, studio).ok == false,
 		"a request from a player without a loaded profile was accepted")
+end)
+
+---------------------------------------------------------------- loot and gathering (Milestone 2)
+local LOOT_FIXTURE = { id = "loot.test", pools = {
+	{ rolls = 1, entries = {
+		{ weight = 50, currency = "cur.test", min = 2, max = 4 },
+		{ weight = 30, stack = "res.test", min = 1, max = 1 },
+		{ weight = 20, item = "pit.test" },
+	} },
+	{ rolls = 2, entries = { { weight = 1, nothing = true } } },
+} }
+
+test("shipped loot tables and spot types validate", function()
+	check(#RealR.LootTables:list() > 0 and #RealR.NodeTypes:list() > 0, "no shipped loot tables or spot types")
+	for _, d in RealR.LootTables:list() do
+		local ok, err = Validate.lootTable(d, RealR)
+		check(ok, err)
+	end
+	for _, d in RealR.NodeTypes:list() do
+		local ok, err = Validate.nodeType(d, RealR)
+		check(ok, err)
+	end
+end)
+
+test("the loot validator rejects broken tables", function()
+	check(Validate.lootTable(LOOT_FIXTURE, F), "the valid fixture was rejected")
+	local function entry(e)
+		return { id = "loot.bad", pools = { { rolls = 1, entries = { e } } } }
+	end
+	local bad = {
+		{ id = "loot.bad", pools = {} },
+		{ id = "loot.bad", pools = { { rolls = 0, entries = { { weight = 1, nothing = true } } } } },
+		entry({ weight = 0, nothing = true }),
+		entry({ weight = 1 }),
+		entry({ weight = 1, currency = "cur.test", stack = "res.test", min = 1, max = 1 }),
+		entry({ weight = 1, currency = "cur.nope", min = 1, max = 1 }),
+		entry({ weight = 1, currency = "cur.test", min = 3, max = 2 }),
+		entry({ weight = 1, stack = "pit.test", min = 1, max = 1 }),
+		entry({ weight = 1, item = "res.test" }),
+		entry({ weight = 0 / 0, nothing = true }),
+	}
+	for i, d in bad do
+		check(not Validate.lootTable(d, F), "broken loot table " .. i .. " was accepted")
+	end
+	check(not Validate.nodeType({ id = "node.x", name = "X", tier = 0, gate = "touch", radius = 2, respawn = 4000, loot = "loot.test" },
+		{ LootTables = { get = function() return LOOT_FIXTURE end } }), "a 4000 s respawn was accepted")
+end)
+
+test("loot weights hold within 3 percent over 10,000 rolls", function()
+	local rng = Random.new(7)
+	local entries = LOOT_FIXTURE.pools[1].entries
+	local counts = {}
+	for _ = 1, 10000 do
+		local e = Loot.pick(entries, rng)
+		counts[e] = (counts[e] or 0) + 1
+	end
+	for _, e in entries do
+		local share = (counts[e] or 0) / 10000
+		check(math.abs(share - e.weight / 100) <= 0.03, string.format("weight %d came out at %.1f%%", e.weight, share * 100))
+	end
+	local r = Loot.roll(LOOT_FIXTURE, Random.new(3))
+	check(not Loot.isEmpty(r), "a roll of the first pool gave nothing")
+end)
+
+test("loot rewards are granted all-or-nothing", function()
+	local s = env().store()
+	local p = assert(s:load("kL"))
+	local rewards = { currencies = { ["cur.test"] = 4 }, stacks = { ["res.test"] = 2 }, items = { "pit.test" } }
+	local ok, res = Transactions.run(s, "gather:test", function(tx)
+		Loot.apply(tx, p, rewards, "gather:test")
+	end)
+	check(ok, res)
+	eq(p.data.currencies["cur.test"], 4, "currency")
+	eq(p.data.stacks["res.test"], 2, "stack")
+	check(#res.granted == 1 and p.data.instances[res.granted[1]].origin == "gather:test", "item or origin")
+	local before = Util.deepCopy(p.data)
+	check(not Transactions.run(s, "gather:test", function(tx)
+		Loot.apply(tx, p, { currencies = { ["cur.test"] = 5 }, stacks = {}, items = { "pit.not_real" } }, "gather:test")
+	end), "a reward with an unknown item was granted")
+	eq(p.data, before, "a failed reward changed the profile")
+end)
+
+test("gathering gates: touch, swept touch, speed and slam", function()
+	local P = { SlamRadius = 14, FireballSpeedThreshold = 50 }
+	local node = Vector3.new(0, 0, 0)
+	local touch = { gate = "touch", radius = 2 }
+	local speed = { gate = "speed", radius = 2, minSpeedParam = "FireballSpeedThreshold" }
+	local slam = { gate = "slam", radius = 3 }
+	local function obs(prev, pos, vel, land)
+		return { prev = prev, pos = pos, vel = vel or Vector3.zero, ballRadius = 4, now = 100, slamLand = land }
+	end
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(5, 0, 0), Vector3.new(5, 0, 0)), P), "touch within reach refused")
+	check(not Gathering.gateOk(touch, node, obs(Vector3.new(7, 0, 0), Vector3.new(7, 0, 0)), P), "touch out of reach accepted")
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(-20, 0, 1), Vector3.new(20, 0, 1)), P), "a fast pass through the spot between frames was missed")
+	check(not Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(40, -30, 0)), P), "slow (vertical speed only counts horizontally) accepted")
+	check(Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(36, 0, 36)), P), "fast enough refused")
+	check(Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(15, 5, 0) }), P), "slam in range refused")
+	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(19, 0, 0) }), P), "slam too far accepted")
+	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 98, pos = Vector3.zero }), P), "an old slam accepted")
+	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero), P), "rolling onto a slam spot without slamming accepted")
+end)
+
+test("teleports get no swept pickup credit", function()
+	local a, b = Vector3.new(0, 0, 0), Vector3.new(4, 0, 0)
+	eq(Gathering.sweepStart(a, 10, b, 10 + 1 / 60, 150), a, "a normal 4-stud frame lost its sweep")
+	eq(Gathering.sweepStart(a, 10, Vector3.new(59, 0, 0), 10 + 1 / 60, 150), Vector3.new(59, 0, 0), "a 59-stud jump in one frame was swept")
+	eq(Gathering.sweepStart(a, 10, Vector3.new(30, 0, 0), 10.25, 150), a, "30 studs over 0.25 s (120 studs/s) lost its sweep")
+	eq(Gathering.sweepStart(nil, nil, b, 10, 150), b, "the first observation was swept from nowhere")
+end)
+
+test("spot timers and the per-minute cap", function()
+	local st = { ready = { a = 50 }, recent = {} }
+	check(not Gathering.canCollect(st, "a", 40, 3), "collected before the timer ended")
+	check(Gathering.canCollect(st, "a", 50, 3), "refused once the timer ended")
+	st.recent = { 10, 20, 30 }
+	local ok, why = Gathering.canCollect(st, "b", 40, 3)
+	check(not ok and why == "cap", "the per-minute cap did not apply")
+	check(Gathering.canCollect(st, "b", 71, 3), "the cap did not expire after 60 s")
+	eq(#st.recent, 2, "old entries were not pruned")
 end)
 
 ---------------------------------------------------------------- runner

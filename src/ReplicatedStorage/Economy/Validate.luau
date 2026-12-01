@@ -112,4 +112,89 @@ function V.item(def, modifiers): (boolean, string?)
 	return true
 end
 
+-- R: registries with Currencies and Items (used to check every reward id)
+function V.lootTable(def, R): (boolean, string?)
+	if type(def) ~= "table" or not isId(def.id) then
+		return false, "loot table: bad id"
+	end
+	local id = def.id
+	if type(def.pools) ~= "table" or #def.pools == 0 then
+		return false, id .. ": needs at least one pool"
+	end
+	for i, pool in def.pools do
+		local where = id .. " pool " .. i .. ": "
+		if type(pool) ~= "table" or not posWhole(pool.rolls) then
+			return false, where .. "rolls must be a whole number of at least 1"
+		end
+		if type(pool.entries) ~= "table" or #pool.entries == 0 then
+			return false, where .. "needs entries"
+		end
+		for j, e in pool.entries do
+			local w = where .. "entry " .. j .. ": "
+			if type(e) ~= "table" or type(e.weight) ~= "number" or not (e.weight > 0) or e.weight == math.huge then
+				return false, w .. "weight must be a positive number"
+			end
+			local kinds = (if e.currency ~= nil then 1 else 0) + (if e.stack ~= nil then 1 else 0)
+				+ (if e.item ~= nil then 1 else 0) + (if e.nothing then 1 else 0)
+			if kinds ~= 1 then
+				return false, w .. "needs exactly one of currency, stack, item or nothing"
+			end
+			if e.currency ~= nil or e.stack ~= nil then
+				if not posWhole(e.min) or not posWhole(e.max) or e.min > e.max then
+					return false, w .. "min and max must be whole numbers with 1 <= min <= max"
+				end
+			end
+			if e.currency ~= nil and not R.Currencies:get(e.currency) then
+				return false, w .. "unknown currency " .. tostring(e.currency)
+			end
+			if e.stack ~= nil then
+				local d = R.Items:get(e.stack)
+				if not d or not d.stackable then
+					return false, w .. "stack needs a stackable item: " .. tostring(e.stack)
+				end
+			end
+			if e.item ~= nil then
+				local d = R.Items:get(e.item)
+				if not d or d.stackable then
+					return false, w .. "item needs a unique (non-stackable) item: " .. tostring(e.item)
+				end
+			end
+		end
+	end
+	return true
+end
+
+V.GATES = table.freeze({ touch = true, speed = true, slam = true })
+V.MAX_RESPAWN = 600 -- seconds; spot timers are not saved, so long timers could be skipped by rejoining
+
+-- R: registries with LootTables
+function V.nodeType(def, R): (boolean, string?)
+	if type(def) ~= "table" or not isId(def.id) then
+		return false, "node type: bad id"
+	end
+	local id = def.id
+	if type(def.name) ~= "string" then
+		return false, id .. ": missing name"
+	end
+	if not V.GATES[def.gate] then
+		return false, id .. ": unknown gate " .. tostring(def.gate)
+	end
+	if type(def.tier) ~= "number" or def.tier < 0 or def.tier % 1 ~= 0 then
+		return false, id .. ": tier must be a whole number >= 0"
+	end
+	if type(def.radius) ~= "number" or not (def.radius > 0 and def.radius <= 20) then
+		return false, id .. ": radius must be in (0, 20]"
+	end
+	if type(def.respawn) ~= "number" or not (def.respawn >= 1 and def.respawn <= V.MAX_RESPAWN) then
+		return false, id .. ": respawn must be 1.." .. V.MAX_RESPAWN .. " seconds"
+	end
+	if type(def.loot) ~= "string" or not R.LootTables:get(def.loot) then
+		return false, id .. ": unknown loot table " .. tostring(def.loot)
+	end
+	if def.gate == "speed" and not ((type(def.minSpeed) == "number" and def.minSpeed > 0) or type(def.minSpeedParam) == "string") then
+		return false, id .. ": speed gate needs minSpeed or minSpeedParam"
+	end
+	return true
+end
+
 return V

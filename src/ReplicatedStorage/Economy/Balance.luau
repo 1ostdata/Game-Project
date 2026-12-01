@@ -6,6 +6,13 @@ return table.freeze({
 	MaxInstances = 2000, -- unique items per profile (Pit storage will limit this physically later)
 	MaxOpsPerTransaction = 64,
 	LedgerKeep = 50, -- most recent transactions kept inside each profile
+	Gather = table.freeze({
+		MaxPerMinute = 40, -- gathering spots one player may collect in any 60 s window
+		SlamLandWindow = 0.5, -- s after a Slam lands during which it can open a slam-gated spot
+		-- studs/s; the ball's path between two server frames only counts as a sweep if it is no faster than this
+		-- (about 42 m/s, above every real move); a faster jump (teleport, respawn) only counts where it lands
+		MaxSweepSpeed = 150,
+	}),
 	Rarities = table.freeze({ "common", "uncommon", "rare", "epic", "legendary" }),
 	RarityColors = table.freeze({
 		common = Color3.fromRGB(205, 205, 205),

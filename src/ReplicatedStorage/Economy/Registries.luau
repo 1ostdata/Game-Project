@@ -10,10 +10,14 @@ local R = {}
 R.Currencies = Registry.new("Currency")
 R.Items = Registry.new("Item")
 R.Modifiers = Registry.new("Modifier")
+R.LootTables = Registry.new("LootTable")
+R.NodeTypes = Registry.new("NodeType")
 
 R.Currencies:loadFolder(Defs:WaitForChild("Currencies"))
 R.Items:loadFolder(Defs:WaitForChild("Items"))
 R.Modifiers:loadFolder(Defs:WaitForChild("Modifiers"))
+R.LootTables:loadFolder(Defs:WaitForChild("LootTables"))
+R.NodeTypes:loadFolder(Defs:WaitForChild("NodeTypes"))
 
 for _, def in R.Currencies:list() do
 	assert(Validate.currency(def))
@@ -23,6 +27,12 @@ for _, def in R.Modifiers:list() do
 end
 for _, def in R.Items:list() do
 	assert(Validate.item(def, R.Modifiers))
+end
+for _, def in R.LootTables:list() do
+	assert(Validate.lootTable(def, R))
+end
+for _, def in R.NodeTypes:list() do
+	assert(Validate.nodeType(def, R))
 end
 
 return R

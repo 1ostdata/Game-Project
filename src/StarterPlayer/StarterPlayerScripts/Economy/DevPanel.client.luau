@@ -51,7 +51,7 @@ local title = make("TextLabel", {
 	TextXAlignment = Enum.TextXAlignment.Left, Text = "Economy dev panel", LayoutOrder = 1,
 }, panel)
 local summary = make("TextLabel", {
-	Size = UDim2.new(1, 0, 0, 48), BackgroundTransparency = 1, Font = FONT, TextSize = 13, TextColor3 = DIM,
+	Size = UDim2.new(1, 0, 0, 64), BackgroundTransparency = 1, Font = FONT, TextSize = 13, TextColor3 = DIM,
 	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Text = "Waiting for profile...", LayoutOrder = 2,
 }, panel)
 
@@ -66,7 +66,7 @@ corner(output, 4)
 make("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingTop = UDim.new(0, 4), PaddingRight = UDim.new(0, 6) }, output)
 
 local list = make("ScrollingFrame", {
-	Size = UDim2.new(1, 0, 1, -307), BackgroundColor3 = Color3.fromRGB(16, 14, 24), BorderSizePixel = 0, ScrollBarThickness = 6,
+	Size = UDim2.new(1, 0, 1, -323), BackgroundColor3 = Color3.fromRGB(16, 14, 24), BorderSizePixel = 0, ScrollBarThickness = 6,
 	AutomaticCanvasSize = Enum.AutomaticSize.Y, CanvasSize = UDim2.new(), LayoutOrder = 5,
 }, panel)
 corner(list, 4)
@@ -143,6 +143,7 @@ local ACTIONS = {
 	{ label = function() return "+ random Pit item" end, go = function() run("grantRandomItem", {}, "Grant Pit item") end },
 	{ label = function() return "Save now" end, go = function() run("save", {}, "Save") end },
 	{ label = function() return "Run tests" end, go = function() run("runTests", {}, "Running tests") end },
+	{ label = function() return "Reset spot timers" end, go = function() run("resetGatherTimers", {}, "Reset gathering timers") end },
 	{ label = function() return "Wipe my profile" end, go = function()
 		if os.clock() < wipeArmedUntil then
 			wipeArmedUntil = 0
@@ -189,6 +190,11 @@ local function render(snap)
 		snap.storeKind == "memory" and "in-memory (lost when the playtest ends)" or "DataStore",
 		if snap.unsaved then "  ·  unsaved changes" else "  ·  saved"
 	)
+	local g = snap.gathering
+	if g then
+		summary.Text ..= string.format("\ngathering this session: %d spots taken (%d in world)  ·  %.1f %s/min  ·  %.1f resources/min  ·  %d items",
+			g.gathers, g.spots, g.currencyPerMin, (firstCurrency() and firstCurrency().name or "currency"), g.resourcesPerMin, g.items)
+	end
 	for _, c in list:GetChildren() do
 		if c:IsA("GuiObject") then
 			c:Destroy()

@@ -53,6 +53,7 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | D-026 | (was O-002) One currency. |
 | D-027 | (was O-004) One place for now; split into several places later. |
 | D-028 | (was O-005) Our own session-locked profile store (built in Milestone 1). |
+| D-030 | (2026-12-01) Milestone 2 approved as proposed, with the engineering defaults: gathering spots are per-player, each on its own timer (was O-007); players reach the region by a bridge/ramp from the Sandbox with no ModeHub code change (was O-008); placeholder region theme "The Tea Garden" (was O-009). |
 | D-029 | Collaboration: ChatGPT handles game design, research, creative direction support and functional specifications; Claude handles technical implementation, testing and debugging. Approved design documentation is the authoritative source of requirements. Shared repository: `1ostdata/Game-Project`. |
 
 ## Approved
@@ -77,10 +78,6 @@ All example names, numbers, prices, sizes and odds are **experimental** unless m
 | --- | --- | --- |
 | O-003 | Which items are unique instances and which are stackable? | **Pending** — deferred by the creative director; P-001 is the working default. |
 | O-006 | Enable Studio access to API services so saving can be tested against real DataStores in Studio. | **Pending** — creative director's account setting. |
-| O-007 | Gathering nodes: per-player (each player on their own timer) or shared (first come)? | **Pending** — engineering default proposed: per-player. |
-| O-008 | How players reach the first region: ramp/bridge from the Sandbox (no ModeHub change) or a new spawn location (small ModeHub change)? | **Pending** — engineering default proposed: ramp/bridge. |
-| O-009 | Placeholder theme and name for the first region. | **Pending** — engineering default proposed: "The Tea Garden". |
-| — | Milestone 2 (first gathering region) scope. | **Pending approval.** |
 
 ## Suggestions (not approved)
 

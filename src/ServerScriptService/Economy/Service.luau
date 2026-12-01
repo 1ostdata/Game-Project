@@ -25,6 +25,12 @@ local remotes
 local profiles = {} -- [Player] = profile
 local syncQueued = {}
 local started = false
+local snapshotFields = {} -- [name] = function(player) -> value, added by other economy systems
+
+-- Lets another system (e.g. Gathering) add a read-only field to the owner's snapshot.
+function Service.addSnapshotField(name: string, fn)
+	snapshotFields[name] = fn
+end
 
 local KICK = {
 	locked = "Your save is still open on another server. Please rejoin in a moment.",
@@ -74,7 +80,7 @@ function Service.snapshot(profile, player)
 	for i = math.max(1, #d.ledger - 7), #d.ledger do
 		table.insert(ledger, d.ledger[i])
 	end
-	return {
+	local snap = {
 		schemaVersion = d.schemaVersion,
 		storeKind = store.adapter.kind,
 		authorized = player ~= nil and DevCommands.authorized(player),
@@ -86,6 +92,15 @@ function Service.snapshot(profile, player)
 		txCount = d.counters.tx,
 		unsaved = profile.rev ~= profile.savedRev,
 	}
+	if player then
+		for name, fn in snapshotFields do
+			local ok, v = pcall(fn, player)
+			if ok then
+				snap[name] = v
+			end
+		end
+	end
+	return snap
 end
 
 local function flushSync(profile)

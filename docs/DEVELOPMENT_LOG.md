@@ -6,6 +6,103 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Milestone 2 complete: the Tea Garden (first gathering region)
+
+Approved as proposed with the engineering defaults (D-030): spots on a per-player timer, a bridge from the
+Sandbox (no ModeHub change), placeholder theme "The Tea Garden". Branch `claude/milestone-2`.
+
+**What players get**
+
+- A bridge ramps up over the Sandbox rim (east side, z = 0) and down into a 320 x 330 stud walled garden.
+- 25 gathering spots in 7 types, at least 3 of each, each reachable only with its intended existing move:
+
+| Spot | Tier / gate | Reached by | Respawn | Rewards (experimental) |
+| --- | --- | --- | --- | --- |
+| Teacup Token (6) | 0, touch | rolling | 45 s | shards or Marks |
+| Floating Saucer (4) | 1, touch | a hop (floats above roll height) | 60 s | more shards/Marks, gear chance |
+| Ledge Teapot (3) | 2, touch | wall bounce onto a 9-stud terrace | 90 s | gears, Marks |
+| Tower Clock (3) | 3, touch | bounce away from a wall onto a 21-stud tower | 120 s | sand, gears, Marks, 5% Hatter's Kettle |
+| Island Crown (3) | 4, touch | grapple swing onto a 45-stud island | 180 s | sand, gears, Marks, 8% Melting Clock, 2% Red Queen's Tower |
+| Glass Cocoon (3) | speed | touching it at Fireball speed (53.5 studs/s) via a grapple swing | 120 s | 15-25 Marks, sand chance |
+| Buried Burrow (3) | slam | a Slam landing within the slam radius | 120 s | gears, 10% Hatter's Kettle |
+
+- A collected spot disappears for that player only and returns when its timer ends; reward messages pop up
+  above the cooldown HUD. Placeholder greybox art (storybook pastels, giant teacups, a mushroom).
+
+**How it works**
+
+- The server decides every pickup from its own view of the ball (position, velocity, the fighter's
+  `Slamming` attribute). There is no client request to claim a spot. Checks: swept contact along the ball's
+  path this frame, minimum horizontal speed for cocoons, a real Slam landing (fast descent then the server ends
+  the slam) for burrows, per-player timer, and at most 40 spots per player per minute.
+- A path faster than 150 studs/s between two server frames (teleport, respawn, correction) gets no swept credit.
+- Rewards are rolled on the server from data-driven loot tables and granted in one transaction
+  (`gather:<spotType>` in the ledger).
+
+**Files**
+
+- New: `ReplicatedStorage/Economy/Defs/LootTables/TeaGarden`, `Defs/NodeTypes/TeaGarden`,
+  `Remotes/Gather` (RemoteEvent); `ServerScriptService/Economy/Gathering`, `Loot`;
+  `StarterPlayerScripts/Economy/GatherClient`; `ServerStorage/WorldTools/TeaGardenBuilder`.
+- Changed: `Economy/Validate` (loot table and spot type checks), `Registries` (LootTables, NodeTypes),
+  `Balance` (Gather settings), `Service` (`addSnapshotField`), `DevCommands` (`register`), `Main` (starts
+  Gathering), `DevPanel` (gathering line, Reset spot timers), `Tests` (+7 tests).
+- World: `Workspace.World.TeaGarden` (74 parts) is built by `TeaGardenBuilder`; geometry lives in the place,
+  the builder lives in `src/`. `default.project.json` now also maps `ServerStorage/WorldTools`.
+
+**Configuration**
+
+- `Balance.Gather`: `MaxPerMinute` 40, `SlamLandWindow` 0.5 s, `MaxSweepSpeed` 150 studs/s.
+- Spot types (`Defs/NodeTypes`): tier, gate, radius, respawn (validated 1-600 s), loot table.
+- Loot tables (`Defs/LootTables`): pools of weighted entries (currency, stack, item or nothing).
+
+**Developer controls**
+
+- Dev panel (`]`): new line "gathering this session" (spots taken, currency/min, resources/min, items) and a
+  **Reset spot timers** button.
+- Rebuild the region: `require(game.ServerStorage.WorldTools.TeaGardenBuilder).build()` in the Studio command
+  bar (Edit mode). It replaces `Workspace.World.TeaGarden` only.
+
+**Tests**: 25 automated tests pass on a playtest server (18 from Milestone 1 + 7 new: shipped loot/spot
+validation, broken loot tables rejected, 10,000-roll weight check within 3%, all-or-nothing reward grants, the
+four gates, swept-credit limit for teleports, spot timers and the per-minute cap).
+
+**Playtest (scripted inputs on the real movement system)**
+
+- Bridge: rolled from the Sandbox over the rim into the garden at normal speed.
+- Tier 0 rolled through and collected. Tier 1 not collected when rolling underneath; collected with a hop.
+- Tier 2: a plain jump stops at the terrace face (peak 107.5); a wall bounce lands on the terrace (peak 119.8)
+  and collects the teapot.
+- Tier 3: a plain wall bounce peaks at 119.7, below the 124.9 needed; bouncing away from the wall peaks at 129.9
+  and collects the clock.
+- Tier 4: a grapple swing from the bar peaks at 195 and collects the island crown.
+- Speed: rolling at the 35.7 studs/s cap does not open a cocoon; after a grapple swing the cocoons passed at
+  55.2 and 54.0 opened and the one passed at 52.8 did not.
+- Slam: rolling over a burrow does nothing; a Slam landing beside it opens it.
+- Teleporting across the token field collects nothing. Collected spots hide for that player and reappear on
+  reset. Dev panel stats matched the collected rewards.
+- Fixed during testing: shallow ledges (overshot after a wall bounce, now 50-stud terraces), grapple bars
+  misplaced for a pendulum swing (islands moved past the swing's top), border too low (ball could leave the
+  world off a terrace; now 16 studs), spots not hiding under Workspace streaming (spot models are now Atomic and
+  the client looks parts up each frame), and swept credit across a debug teleport (now speed-limited).
+- Verification: all 74 scripts in the place match `src/` byte-for-byte; no ModeHub file changed.
+
+**Known limitations**
+
+- Reachability was tested with scripted inputs, not by a human. Landing on the islands after the swing and on
+  the towers after an away-bounce needs steering; the script overshot both but collected in flight. Tuning by
+  hand is recommended.
+- Speed and slam numbers come from base movement parameters; hero-specific overrides are not considered yet.
+- Spot timers are in memory: rejoining resets them (respawns are capped at 10 minutes for that reason).
+- A server that changes its world after start does not pick up new spots until restart.
+- Not tested with two players at once (tool limitation); per-player timers are independent by design.
+- All reward numbers, respawn times and the per-minute cap are placeholders awaiting approval.
+
+**Next step**: creative director playtest of the Tea Garden and approval (or changes) of the reward numbers;
+then the next milestone (recommended: The Pit, first version).
+
+---
+
 ## 2026-12-01 — Repository connected
 
 **What changed**

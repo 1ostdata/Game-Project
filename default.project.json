@@ -18,7 +18,8 @@
     "ServerStorage": {
       "$className": "ServerStorage",
       "$ignoreUnknownInstances": true,
-      "ModeHubTestTools": { "$path": "src/ServerStorage/ModeHubTestTools" }
+      "ModeHubTestTools": { "$path": "src/ServerStorage/ModeHubTestTools" },
+      "WorldTools": { "$path": "src/ServerStorage/WorldTools" }
     },
     "StarterPlayer": {
       "$className": "StarterPlayer",

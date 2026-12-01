@@ -13,6 +13,7 @@
 --   wipe                           reset the caller's profile to a fresh template
 --   save                           save the caller's profile now
 --   runTests                       run the automated economy tests -> { report }
+--   resetGatherTimers              (registered by Gathering) make every gathering spot ready again
 local RunService = game:GetService("RunService")
 local Economy = game:GetService("ReplicatedStorage"):WaitForChild("Economy")
 local R = require(Economy.Registries)
@@ -22,6 +23,12 @@ local ServerConfig = require(script.Parent.ServerConfig)
 local D = {}
 local AMOUNT_LIMIT = 1e9
 local buckets = setmetatable({}, { __mode = "k" })
+local extra = {} -- [cmd] = function(api, player, profile, args) -> result
+
+-- Other economy systems add their own developer commands here (same authorization and rate limit).
+function D.register(cmd: string, fn)
+	extra[cmd] = fn
+end
 
 -- ctx (tests only): { isStudio = boolean, skipRate = boolean }
 function D.authorized(player, ctx): boolean
@@ -139,6 +146,8 @@ function D.handle(api, player, cmd, args, ctx)
 	elseif cmd == "save" then
 		local ok, err = api.store:save(profile)
 		return { ok = ok, err = err }
+	elseif extra[cmd] then
+		return extra[cmd](api, player, profile, args)
 	end
 	return { ok = false, err = "unknownCommand" }
 end
