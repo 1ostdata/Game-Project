@@ -6,7 +6,7 @@
 local Util = require(game:GetService("ReplicatedStorage"):WaitForChild("Economy"):WaitForChild("Util"))
 
 local M = {}
-M.CURRENT = 2
+M.CURRENT = 3
 
 function M.template()
 	return {
@@ -23,6 +23,9 @@ function M.template()
 		-- The Pit (v2). rev counts layout changes (stale build requests are refused). scope leaves room for a
 		-- future shared co-op Pit (D-016) without per-player plots.
 		pit = { rev = 0, scope = "profile" },
+		-- Player progress (v3, Milestone 5), written only by Transactions claim/counter/flag operations:
+		-- claims[key] = time a once-only reward was claimed; counters[key] = whole number; flags[key] = small value
+		progress = { claims = {}, counters = {}, flags = {} },
 	}
 end
 
@@ -37,6 +40,13 @@ M.steps = {
 	[1] = function(d)
 		if type(d.pit) ~= "table" then
 			d.pit = { rev = 0, scope = "profile" }
+		end
+		return d
+	end,
+	-- 2 -> 3: player progress (Milestone 5). Starts empty: no progress is inferred from existing items.
+	[2] = function(d)
+		if type(d.progress) ~= "table" then
+			d.progress = { claims = {}, counters = {}, flags = {} }
 		end
 		return d
 	end,

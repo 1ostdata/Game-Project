@@ -290,4 +290,106 @@ function V.nodeType(def, R): (boolean, string?)
 	return true
 end
 
+-- Guides and commissions (Milestone 5) ------------------------------------------------------------------------
+V.VERIFY_KINDS = table.freeze({ gathered = true, installed = true, effectLink = true })
+
+local function shortText(s, max): boolean
+	return type(s) == "string" and #s > 0 and #s <= max
+end
+
+function V.npc(def): (boolean, string?)
+	if type(def) ~= "table" or not isId(def.id) then
+		return false, "npc: bad id"
+	end
+	if not shortText(def.name, 40) then
+		return false, def.id .. ": missing name"
+	end
+	if type(def.talkRadius) ~= "number" or not (def.talkRadius > 0 and def.talkRadius <= 40) then
+		return false, def.id .. ": talkRadius must be in (0, 40]"
+	end
+	return true
+end
+
+local function pitItem(R, id): boolean
+	local d = type(id) == "string" and R.Items:get(id)
+	return d ~= nil and d ~= false and d.kind == "pitItem"
+end
+
+-- R: registries with Items, Currencies and Npcs
+function V.commission(def, R): (boolean, string?)
+	if type(def) ~= "table" or not isId(def.id) then
+		return false, "commission: bad id"
+	end
+	local id = def.id
+	if not shortText(def.name, 60) then
+		return false, id .. ": missing name"
+	end
+	if def.giver ~= nil and not R.Npcs:get(def.giver) then
+		return false, id .. ": unknown giver " .. tostring(def.giver)
+	end
+	if type(def.steps) ~= "table" or #def.steps == 0 or #def.steps > 12 then
+		return false, id .. ": needs 1-12 steps"
+	end
+	local seen = {}
+	for i, s in def.steps do
+		local where = id .. " step " .. i .. ": "
+		if type(s) ~= "table" or type(s.id) ~= "string" or not s.id:match("^[%w_]+$") or seen[s.id] then
+			return false, where .. "missing or repeated step id"
+		end
+		seen[s.id] = true
+		if #(id .. "." .. s.id) > 50 then
+			return false, where .. "id too long"
+		end
+		if not shortText(s.title, 60) or not shortText(s.hint, 300) then
+			return false, where .. "needs a title and a hint"
+		end
+		local v = s.verify
+		if type(v) ~= "table" or not V.VERIFY_KINDS[v.kind] then
+			return false, where .. "unknown verify kind " .. tostring(v and v.kind)
+		end
+		if v.kind == "gathered" then
+			local known = type(v.item) == "string" and (R.Items:get(v.item) or R.Currencies:get(v.item))
+			if not known then
+				return false, where .. "unknown gathered item " .. tostring(v.item)
+			end
+			if v.source ~= "base" and v.source ~= "pit" then
+				return false, where .. "source must be base or pit"
+			end
+			if not posWhole(v.count) then
+				return false, where .. "count must be a whole number >= 1"
+			end
+		elseif v.kind == "installed" then
+			if not pitItem(R, v.item) or not posWhole(v.count) then
+				return false, where .. "installed needs a Pit item and a count"
+			end
+		elseif v.kind == "effectLink" then
+			if not pitItem(R, v.source) or not pitItem(R, v.target) then
+				return false, where .. "effectLink needs two Pit items"
+			end
+		end
+		local rw = s.rewards or {}
+		if type(rw) ~= "table" then
+			return false, where .. "bad rewards"
+		end
+		for _, itemId in rw.items or {} do
+			local d = R.Items:get(itemId)
+			if not d or d.stackable then
+				return false, where .. "reward item must be a unique item: " .. tostring(itemId)
+			end
+		end
+		for cid, n in rw.currencies or {} do
+			if not R.Currencies:get(cid) or not posWhole(n) then
+				return false, where .. "bad currency reward " .. tostring(cid)
+			end
+		end
+		for sid, n in rw.stacks or {} do
+			local d = R.Items:get(sid)
+			if not d or not d.stackable or not posWhole(n) then
+				return false, where .. "bad stack reward " .. tostring(sid)
+			end
+		end
+	end
+	return true
+end
+
 return V

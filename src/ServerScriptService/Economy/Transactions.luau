@@ -59,6 +59,32 @@ function Tx:locate(profile, uid, loc)
 	table.insert(self.ops, { op = "locate", p = profile, uid = uid, loc = Util.deepCopy(loc) })
 end
 
+-- Player progress (Milestone 5), kept in data.progress:
+-- claim: marks a once-only reward as claimed. Refused if the key is already claimed, so a reward granted in the
+--        same transaction can never be paid twice (retries, rejoins, duplicate requests).
+function Tx:claim(profile, key)
+	table.insert(self.ops, { op = "claim", p = profile, key = key })
+end
+
+-- counter: adds a positive whole number to a progress counter.
+function Tx:counter(profile, key, delta)
+	table.insert(self.ops, { op = "counter", p = profile, key = key, n = delta })
+end
+
+-- flag: sets a small value (true/false, a finite number or a string of up to 64 characters), or nil to clear it.
+function Tx:flag(profile, key, value)
+	table.insert(self.ops, { op = "flag", p = profile, key = key, v = value })
+end
+
+local function progressKey(k): boolean
+	return type(k) == "string" and #k >= 1 and #k <= 64 and k:match("^[%w_%.%-]+$") ~= nil
+end
+
+local function flagValue(v): boolean
+	local t = type(v)
+	return v == nil or t == "boolean" or (t == "number" and v == v and math.abs(v) < math.huge) or (t == "string" and #v <= 64)
+end
+
 local function validate(store, tx)
 	local R = store.R
 	if #tx.ops == 0 then
@@ -74,6 +100,8 @@ local function validate(store, tx)
 	local touchedUid = {}
 	local instDelta = {} -- [profile] = net change in unique item count
 	local locates = {} -- [profile] = { [uid] = loc or false }
+	local claimed = {} -- [profile] = { [key] = true } claimed earlier in this transaction
+	local counted = {} -- [profile] = { [key] = net change }
 	for i, o in tx.ops do
 		local where = "op " .. i .. " (" .. tostring(o.op) .. "): "
 		if o.op == "currency" or o.op == "stack" then
@@ -178,6 +206,35 @@ local function validate(store, tx)
 			touchedUid[o.uid] = true
 			locates[o.p] = locates[o.p] or {}
 			locates[o.p][o.uid] = if o.loc == nil then false else o.loc
+		elseif o.op == "claim" or o.op == "counter" or o.op == "flag" then
+			if not live(o.p) then
+				return false, where .. "profile is not active"
+			end
+			if not progressKey(o.key) then
+				return false, where .. "bad progress key"
+			end
+			local prog = o.p.data.progress
+			if type(prog) ~= "table" then
+				return false, where .. "profile has no progress data"
+			end
+			if o.op == "claim" then
+				claimed[o.p] = claimed[o.p] or {}
+				if prog.claims[o.key] ~= nil or claimed[o.p][o.key] then
+					return false, where .. "already claimed: " .. o.key
+				end
+				claimed[o.p][o.key] = true
+			elseif o.op == "counter" then
+				if not Util.isWhole(o.n) or o.n <= 0 then
+					return false, where .. "a counter step must be a positive whole number"
+				end
+				counted[o.p] = counted[o.p] or {}
+				counted[o.p][o.key] = (counted[o.p][o.key] or 0) + o.n
+				if (prog.counters[o.key] or 0) + counted[o.p][o.key] > Balance.MaxCurrency then
+					return false, where .. "counter would exceed the cap"
+				end
+			elseif not flagValue(o.v) then
+				return false, where .. "bad flag value"
+			end
 		else
 			return false, where .. "unknown operation"
 		end
@@ -268,6 +325,16 @@ local function apply(store, tx, reason: string)
 			rec.loc = o.loc
 			pitTouched[o.p] = true
 			note(o.p, "loc " .. rec.def .. " " .. o.uid .. " -> " .. PitGrid.describe(o.loc))
+		elseif o.op == "claim" then
+			o.p.data.progress.claims[o.key] = now
+			note(o.p, "claim " .. o.key)
+		elseif o.op == "counter" then
+			local c = o.p.data.progress.counters
+			c[o.key] = (c[o.key] or 0) + o.n
+			note(o.p, string.format("count %s %+d", o.key, o.n))
+		elseif o.op == "flag" then
+			o.p.data.progress.flags[o.key] = o.v
+			note(o.p, "flag " .. o.key .. " = " .. tostring(o.v))
 		end
 	end
 	for p in pitTouched do

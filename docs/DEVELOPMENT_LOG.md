@@ -6,6 +6,177 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Milestone 5, slice 1: first complete player loop (Issue #5, deliverable A)
+
+Assignment: [Issue #5](https://github.com/1ostdata/Game-Project/issues/5). Proposal posted on the issue first and
+approved by the creative director (D-035). Branch `claude/milestone-5`, **stacked on `claude/milestone-4` (PR #4,
+itself stacked on PR #2); nothing merged**. Deliverable A only; B and C are listed under "Remaining".
+
+**What a new player gets**
+
+- **A guide at the spawn**: the Dormouse, asleep in a giant teacup about 15 studs from where new balls appear.
+  "F  Talk to The Dormouse" appears when you are close; talking is optional. Next to it a signpost points to
+  the Tea Garden, "Your Pit" and "The Heights ?".
+- **Landmarks**:
+  - a tall teapot beacon labelled "THE PIT HALL" inside the hall, visible from the spawn over the rim
+  - an arch at each bridge ("THE TEA GARDEN", "YOUR PIT · THE PIT HALL")
+  - **a mystery**: a ring of glass-capped mushrooms on the Tea Garden lawn ("Something sleeps here. It is
+    afraid of the dark."). It does nothing yet; it is the hook for the slice 3 discovery.
+- **The Dormouse's Commission** (starts by itself; tracker on the left):
+  1. gather 8 Teacup Shards yourself → **Hatter's Kettle**
+  2. install a Kettle in your Pit
+  3. gather until your Pit adds 1 bonus shard → **Mushroom Lamp + a second Kettle**
+  4. arrange the Lamp so it boosts a Kettle → **20 Marks**, then the outro points at the Tea Garden heights and
+     the sleeping mushrooms.
+
+  Rewards arrive automatically when a step is done, with a message saying what you received and what comes next.
+  Nothing is placed for the player and no solution is shown (step 4's hint is "Lamps like company").
+- **Tracker**: step, progress and hint. Your own gathering and your Pit's extra are counted separately ("Gathered
+  by you: 3 / 8", "Extra from your Pit: 0 / 1 — only the '+ Pit' part of a pickup counts here"). **J** hides or
+  reopens it; **Skip guidance** turns it off; progress and rewards continue either way. While build mode is open
+  the tracker moves to the lower right so it does not cover the build panels. During the install step it shows
+  your place in the bay waiting line if every bay is busy.
+- Build-mode texts no longer point new players at the dev panel or list dev-only producers.
+
+**How it works**
+
+- **Profile schema v3**: migration 2→3 adds `data.progress = { claims, counters, flags }`, empty. No progress is
+  inferred from existing items.
+- **Transactions**: three new operations, applied all-or-nothing with the rest of a transaction and logged in the
+  ledger:
+  - `claim(key)`: once-only; refused if the key is already claimed, including twice in one transaction
+  - `counter(key, n)`: n must be a positive whole number
+  - `flag(key, value)`: bool, finite number or a string of up to 64 characters
+- **Commissions** (`ServerScriptService/Economy/Commissions`): state is derived from the profile (the current
+  step is the first one not claimed).
+  - `Gathering` adds the counter operations inside its own reward transaction (base and Pit bonus counted from
+    the separate base/bonus results).
+  - `advance()` pays a completed step as **claim + rewards in one transaction**, triggered after any profile
+    change (deferred, so it never runs inside another transaction). A failed reward leaves no claim and is
+    retried on the next change.
+  - Verify kinds: `gathered` (base or pit), `installed`, `effectLink` (from the authoritative revision-cached Pit
+    evaluation).
+  - Remotes: `Guide` (hide/show/skip/resume, rate-limited, validated) and `GuideEvent` (step messages).
+- **Definitions**: `Defs/Commissions/Starter`, `Defs/Npcs/Npcs`, validated at load (`Validate.commission`,
+  `Validate.npc`). The client only displays snapshots.
+- World: `ServerStorage.WorldTools.StarterAreaBuilder` builds `Workspace.World.StarterArea`. Guide, signs, arches
+  and ring are non-colliding decoration; the beacon base is solid like the hall walls. No ModeHub part or script
+  is touched.
+
+**Item availability audit (all nine Pit definitions)**
+
+| Item | Status | Source |
+| --- | --- | --- |
+| Hatter's Kettle | Available | Starter commission (2, guaranteed); Tower Clock 5 %, Buried Burrow 10 % |
+| Mushroom Lamp | Available | Starter commission (1, guaranteed) |
+| Melting Clock | Available (rare) | Island Crown 8 % |
+| Red Queen's Tower | Available (rare) | Island Crown 2 % |
+| Checkerboard Slab | Future | none yet (proposed for slice 2, vertical lesson) |
+| Looking-Glass Cabinet | Future | none yet |
+| Founder's Lantern | Dev-only | dev kit |
+| Tick-Tock Gearworks | Prototype / dev-only | dev kit |
+| Teacup Press | Prototype / dev-only | dev kit |
+
+No loot table, odds, gate, cooldown, cap or effect number changed.
+
+**Files**
+
+- New: `Commissions`, `Defs/Commissions/Starter`, `Defs/Npcs/Npcs`, `Remotes/Guide`, `Remotes/GuideEvent`,
+  `GuideClient`, `WorldTools/StarterAreaBuilder`.
+- Changed: `Migrations` (v3), `Transactions` (claim/counter/flag), `Validate`, `Registries`, `Gathering` (one
+  line: counters), `Main`, `PitClient` (two texts), `Tests`.
+
+**Configuration**: commission steps, counts, rewards and dialogue in `Defs/Commissions/Starter`; guide name, talk
+radius (18 studs) and idle lines in `Defs/Npcs/Npcs`; world positions in `StarterAreaBuilder.DEFAULTS`
+(rebuild with `require(game.ServerStorage.WorldTools.StarterAreaBuilder).build()` in Edit mode).
+
+**Developer controls**: Studio-only `GuideClientTest` hook (state, talk, toggle, skip) next to the existing
+`PitClientTest`. The tracker and commission appear for every profile, including developers.
+
+**Tests (actual results)**
+
+- **61 automated tests pass**: 53 earlier ones plus 8 new:
+  - definitions and validator rejects
+  - v2→v3 migration with nothing inferred
+  - claim/counter/flag validation and once-only claims
+  - the full starter loop paying each step exactly once (base vs bonus attribution, distant vs adjacent Lamp)
+  - an already-installed Kettle completing step 2 at once
+  - failed reward retried and paid once, plus a hand-built duplicate claim refused
+  - progress surviving release and reload on another server with no re-payment
+  - guide request validation, with skip keeping progress and rewards
+- **Mutation checks**:
+  - removing the claim from `advance()` fails 5 tests
+  - counting the Pit bonus as the player's own gathering fails the loop test
+
+**End-to-end playtest (fresh in-memory profile, no dev grants; ball moved with the movement team's Studio
+`ClientTest` hold/release hook and rolled through tokens by real physics; actual results)**
+
+- Spawn: tracker "Gather Teacup Shards 0 / 8"; "F  Talk to The Dormouse" shown without moving; the dialogue gave
+  the intro and step 1 line.
+- Step 1: two sweeps of the 6 roll-only teacup tokens (13 s, then a 45 s respawn wait, then about 9 s) gave
+  10 shards and 9 Marks. The Hatter's Kettle arrived with "Gather Teacup Shards: done · Received: Hatter's
+  Kettle · Next: Install your Kettle…".
+- Step 2: in bay 1, build mode, the Kettle placed at cell (3,3) through the normal Pit command → "Install your
+  Kettle: done". Pit effects +11.4 pp (the Kettle rolled a modifier).
+- Step 3: two more sweeps. Per pickup (base+bonus): 0+0 ×4, 2+0, 1+0 | 1+0, 2+0, 0+0, 2+1. The first bonus shard
+  came after 9 own shards (carried fraction, D-033). The Lamp and second Kettle arrived and the tracker switched
+  to step 4.
+- Step 4:
+  - Lamp placed at (0,5), away from the Kettle: total stayed 11.40 pp and the tracker said "not yet".
+  - Moved next to the Kettle at (4,3): 13.68 pp, "Commission complete! Received: 20 Marks" plus the outro.
+  - Alternative arrangement, the second Kettle on the Lamp's other side at (5,3): 25.68 pp. The effects panel
+    matched (+25.7, base 21.4).
+- Guidance: J hid the tracker (chip shown), J reopened it, Skip hid it with "Guidance off — press J…", and J
+  brought it back. The server flags matched each time.
+- Problems found and fixed in this run:
+  - the Dormouse stood 18.2 studs from the spawn, just outside its talk radius (moved to 15)
+  - the tracker covered the build panel (it now moves to the lower right in build mode)
+  - the empty-inventory text pointed at the dev panel
+  - the effects panel named dev-only producers
+- Verification: all 84 scripts in the place match `src/` byte-for-byte; `git diff` shows no change under any
+  ModeHub folder since Milestone 4. Place saved (version 98).
+
+**Not verified / limitations**
+
+- **No human new-player playtest yet** (requested; checklist below). Times above are scripted, not human.
+  Travel between areas was not timed (the test hook teleports).
+- Returning profile across real sessions: covered by the automated reload test only (Studio uses the in-memory
+  store; O-006).
+- Full bay during step 2: the waiting-line hint is implemented; not exercised live (needs 5 players).
+- Two players at once, live bay handoff, scrolling-list mouse clicks, death/respawn exit: unchanged from
+  Milestone 4, still not verified.
+- Every profile, including developers' existing test profiles, starts the commission from zero after the
+  migration (no inferred progress). A player who already owns Kettles still gets the starter ones.
+- **Possible confusion** (engineering observation, not a human finding): about 30 % of token pickups give Marks
+  instead of shards, so step 1 usually needs a second sweep and a 45 s wait. A player may not realise the tokens
+  come back. Suggestion S-008 below.
+
+**New-player playtest checklist (for the creative director)**: use a fresh account or ask a friend who has
+never played.
+
+1. Join and do nothing for 10 s. Do they notice the Dormouse, the signpost or the tracker?
+2. Without help, do they find the Tea Garden and the teacup tokens?
+3. After the Kettle arrives, do they find the Pit Hall and their bay, and work out B and placing?
+4. When gathering again, can they explain what "+1 Pit" means?
+5. At step 4, how long until the Lamp boosts a Kettle? Do they use the preview or the P panel?
+6. Afterwards, can they explain why moving the Lamp changed the number?
+7. Do they notice the sleeping mushrooms or the "Heights ?" sign, and do they want to investigate?
+8. Note where they hesitate and anything they say out loud. Time each step.
+
+**Decisions**: D-035 recorded. New engineering defaults P-011 and P-012; suggestion S-008.
+
+**Remaining from Issue #5**
+
+- **B**: catalogue/journal (known, discovered and unknown entries; owned instances; source clues); a
+  deterministic repeatable source for basic infrastructure (proposed: a Marks + shards stall for Kettle, Lamp
+  and Slab); inventory filtering; influence arrows/volumes in build mode.
+- **C**: collection events and a milestone reward; the Lamp wakes the sleeping ring (discovery); optional
+  benchmark route; read-only example layouts.
+
+**Next step**: creative director new-player playtest of slice 1; then approval to start B.
+
+---
+
 ## 2026-12-01 — Milestone 4, slice 1: Pit effects, build usability and Tea Garden bonus (Issue #3)
 
 Assignment: [Issue #3](https://github.com/1ostdata/Game-Project/issues/3). Architecture proposal posted first and
