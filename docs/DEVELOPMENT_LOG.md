@@ -6,6 +6,31 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Riverbank scene in the creator's grey area (art request)
+
+The creator asked for a reference painting (a riverbank at dusk) to be built in their grey area: two parts at
+x -871..-684, z 388..583 (a floor at y 135 and a 59-stud wall on the south edge). Built as an original 3D
+interpretation with placeholder parts and terrain, viewed from the north edge toward the wall.
+
+- **Contents:**
+  - grass banks and a winding green river (terrain), with a back channel under a stone arch bridge
+  - a church tower with a tall spire, corner pinnacles and a clock, behind eight red-roofed houses
+  - a weeping willow (leaf curtains), dark tree masses framing both sides and bright bushes
+  - two swans, a red rowboat with reeds, foreground rocks, about 460 wildflowers and a butterfly
+  - a 420 x 230 lilac sky panel just in front of the creator's wall
+- **Builder:** `ServerStorage.WorldTools.RiverbankBuilder` (`.build()` in Edit mode replaces `Workspace.World.Riverbank`
+  and the terrain in the footprint). It has a fixed random seed, and `B.VIEW` holds the camera that frames the scene
+  like the painting.
+- **Changes outside the scene (worth knowing):**
+  - The creator's floor and wall were **unanchored** (they would have fallen when the game ran); the builder anchors them.
+  - Terrain settings are map-wide: `Decoration` off (short grass), water colour/reflectance/transparency, and
+    Grass/Mud colours. This scene is the only terrain in the place (checked: no terrain anywhere else).
+  - Global `Lighting` and the sky were not changed, so it shows in normal daylight. A real dusk would need a
+    lighting change for the whole place.
+- No gameplay, scripts or ModeHub touched. Place saved (version 107).
+
+---
+
 ## 2026-12-01 — Idle gathering fix (S-009 → D-037), on the slice 2 branch
 
 The creative director approved S-009. A touch or speed spot now counts only when the ball **arrives**: its
