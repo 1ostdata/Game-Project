@@ -92,8 +92,16 @@ function Service.snapshot(profile, player)
 	for i = math.max(1, #d.ledger - 7), #d.ledger do
 		table.insert(ledger, d.ledger[i])
 	end
+	-- Curiosity Catalogue (Milestone 5 slice 2): which items this profile has discovered (first acquisition time)
+	local discovered = {}
+	for k, v in if type(d.progress) == "table" then d.progress.flags else {} do
+		if type(k) == "string" and string.sub(k, 1, 5) == "disc." then
+			discovered[string.sub(k, 6)] = v
+		end
+	end
 	local snap = {
 		schemaVersion = d.schemaVersion,
+		discovered = discovered,
 		storeKind = store.adapter.kind,
 		authorized = player ~= nil and DevCommands.authorized(player),
 		currencies = d.currencies,

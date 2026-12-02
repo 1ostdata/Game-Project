@@ -23,6 +23,9 @@ local PitGrid = require(Economy.PitGrid)
 local PitService = require(Server.PitService)
 local PitEffects = require(Economy.PitEffects)
 local Commissions = require(Server.Commissions)
+local ShopService = require(Server.ShopService)
+local Catalogue = require(Economy.Catalogue)
+local PitView = require(Economy.PitView)
 
 local Tests = {}
 local cases = {}
@@ -517,15 +520,47 @@ test("gathering gates: touch, swept touch, speed and slam", function()
 	local function obs(prev, pos, vel, land)
 		return { prev = prev, pos = pos, vel = vel or Vector3.zero, ballRadius = 4, now = 100, slamLand = land }
 	end
-	check(Gathering.gateOk(touch, node, obs(Vector3.new(5, 0, 0), Vector3.new(5, 0, 0)), P), "touch within reach refused")
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(8, 0, 0), Vector3.new(5, 0, 0)), P), "rolling into reach refused")
 	check(not Gathering.gateOk(touch, node, obs(Vector3.new(7, 0, 0), Vector3.new(7, 0, 0)), P), "touch out of reach accepted")
 	check(Gathering.gateOk(touch, node, obs(Vector3.new(-20, 0, 1), Vector3.new(20, 0, 1)), P), "a fast pass through the spot between frames was missed")
-	check(not Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(40, -30, 0)), P), "slow (vertical speed only counts horizontally) accepted")
-	check(Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(36, 0, 36)), P), "fast enough refused")
+	check(not Gathering.gateOk(speed, node, obs(Vector3.new(10, 0, 0), Vector3.new(3, 0, 0), Vector3.new(40, -30, 0)), P), "slow (vertical speed only counts horizontally) accepted")
+	check(Gathering.gateOk(speed, node, obs(Vector3.new(10, 0, 0), Vector3.new(3, 0, 0), Vector3.new(36, 0, 36)), P), "fast enough refused")
 	check(Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(15, 5, 0) }), P), "slam in range refused")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(19, 0, 0) }), P), "slam too far accepted")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 98, pos = Vector3.zero }), P), "an old slam accepted")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero), P), "rolling onto a slam spot without slamming accepted")
+end)
+
+test("a ball resting in a spot does not collect it again (D-037)", function()
+	local P = { SlamRadius = 14, FireballSpeedThreshold = 50 }
+	local node = Vector3.new(0, 0, 0)
+	local touch = { gate = "touch", radius = 2 }
+	local speed = { gate = "speed", radius = 2, minSpeedParam = "FireballSpeedThreshold" }
+	local function obs(prev, pos, vel)
+		return { prev = prev, pos = pos, vel = vel or Vector3.zero, ballRadius = 4, now = 100 }
+	end
+	local ok, why = Gathering.gateOk(touch, node, obs(Vector3.new(5, 0, 0), Vector3.new(5, 0, 0)), P)
+	check(not ok and why == "alreadyInside", "standing still inside a spot collected it")
+	check(not Gathering.gateOk(touch, node, obs(Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0)), P), "moving within the spot collected it")
+	check(not Gathering.gateOk(speed, node, obs(Vector3.new(1, 0, 0), Vector3.new(3, 0, 0), Vector3.new(60, 0, 0)), P), "a fast ball already inside collected a speed spot")
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(6.5, 0, 0), Vector3.new(5.5, 0, 0)), P), "re-entering after leaving was refused")
+	-- an idle ball over many respawns: one collection when it arrives, none while it rests
+	local st = { ready = {}, recent = {} }
+	local collected = 0
+	local prev = Vector3.new(30, 0, 0)
+	for frame = 1, 600 do
+		local pos = if frame < 5 then Vector3.new(30 - frame * 7, 0, 0) else Vector3.new(2, 0, 0)
+		local now = frame * 0.5
+		if now >= (st.ready.n or -math.huge) and Gathering.gateOk(touch, node, obs(prev, pos), P) and Gathering.canCollect(st, "n", now, 100) then
+			collected += 1
+			st.ready.n = now + 45
+		end
+		prev = pos
+	end
+	eq(collected, 1, "an idle ball kept collecting across respawns")
+	-- teleporting onto a spot gives nothing (the sweep starts at the new position, which is inside)
+	local start = Gathering.sweepStart(Vector3.new(200, 0, 0), 10, Vector3.new(1, 0, 0), 10 + 1 / 60, 150)
+	check(not Gathering.gateOk(touch, node, obs(start, Vector3.new(1, 0, 0)), P), "a teleport onto a spot collected it")
 end)
 
 test("teleports get no swept pickup credit", function()
@@ -1303,6 +1338,338 @@ test("guide requests are validated; skipping keeps progress and rewards", functi
 	v = Commissions.view(p, api.effects, RealR)
 	check(not v.skipped and not v.hidden, "resume should show the guidance")
 	eq(v.commissions[1].index, 2, "progress lost by skipping")
+end)
+
+---------------------------------------------------------------- Catalogue, shop and Pit readability (Milestone 5, slice 2)
+local CART = RealR.Shops:get("shop.tea_cart")
+local KEEPER_AT = Vector3.new(0, 0, 0)
+
+-- a ShopService api around a real-registry test store; the ball is next to the keeper unless moved
+local function shopApi(s, p)
+	local api = { registries = RealR, near = true, fail = nil, caches = {} }
+	api.transact = function(reason, build)
+		if api.fail then
+			return false, api.fail
+		end
+		return Transactions.run(s, reason, build)
+	end
+	api.profileOf = function()
+		return p
+	end
+	api.ballPos = function()
+		return if api.near then KEEPER_AT + Vector3.new(5, 0, 0) else KEEPER_AT + Vector3.new(200, 0, 0)
+	end
+	api.keeperPos = function(npcId)
+		return if npcId == "npc.march_hare" then KEEPER_AT else nil
+	end
+	api.rateOk = function()
+		return true
+	end
+	api.cache = function(player)
+		api.caches[player] = api.caches[player] or { order = {}, byId = {} }
+		return api.caches[player]
+	end
+	return api
+end
+
+local function offer(id)
+	for _, o in CART.offers do
+		if o.id == id then
+			return o
+		end
+	end
+end
+
+local function fund(s, p, marks, shards)
+	assert(Transactions.run(s, "test:fund", function(t)
+		if marks > 0 then
+			t:currency(p, "cur.marks", marks)
+		end
+		if shards > 0 then
+			t:stack(p, "res.teacup_shard", shards)
+		end
+	end))
+end
+
+local function snapOf(p)
+	local list = {}
+	for uid, i in p.data.instances do
+		table.insert(list, { uid = uid, def = i.def, mods = i.mods, loc = i.loc })
+	end
+	local disc = {}
+	for k, v in p.data.progress.flags do
+		if string.sub(k, 1, 5) == "disc." then
+			disc[string.sub(k, 6)] = v
+		end
+	end
+	return { instances = list, discovered = disc }
+end
+
+test("shop and catalogue definitions validate; broken offers are rejected", function()
+	check(CART ~= nil, "the Tea Cart is missing")
+	local ok, err = Validate.shop(CART, RealR)
+	check(ok, err)
+	local function broken(mut)
+		local d = Util.deepCopy(CART)
+		mut(d)
+		return not Validate.shop(d, RealR)
+	end
+	check(broken(function(d) d.offers[1].item = "pit.teacup_press" end), "a dev-only item was accepted for sale")
+	check(broken(function(d) d.offers[1].item = SHARD end), "a stackable item was accepted as an offer")
+	check(broken(function(d) d.offers[1].mods = { { id = "mod.swift", value = 10 } } end), "a modifier outside the item's pool was accepted")
+	check(broken(function(d) d.offers[2].mods = { { id = "mod.swift", value = 99 } } end), "an out-of-range modifier was accepted")
+	check(broken(function(d) d.offers[1].price = { ["cur.nope"] = 5 } end), "an unknown currency was accepted")
+	check(broken(function(d) d.offers[1].price = { ["cur.marks"] = -5 } end), "a negative price was accepted")
+	check(broken(function(d) d.offers[1].price = {} end), "a free offer was accepted")
+	check(broken(function(d) d.offers[2].id = d.offers[1].id end), "a repeated offer id was accepted")
+	check(broken(function(d) d.keeper = "npc.dormouse" end), "a keeper without this shop was accepted")
+	check(not Validate.item({ id = "pit.x", name = "X", kind = "pitItem", stackable = false, tradable = true, rarity = "common",
+		footprint = { x = 1, z = 1, h = 1 }, devOnly = "yes" }, RealR.Modifiers), "a non-boolean devOnly was accepted")
+end)
+
+test("catalogue availability is derived from the real sources", function()
+	local function entry(id)
+		for _, e in Catalogue.entries(RealR, { instances = {}, discovered = {} }) do
+			if e.id == id then
+				return e
+			end
+		end
+	end
+	local kettle = entry(KETTLE)
+	eq(kettle.availability, "available", "Kettle availability")
+	local kinds = {}
+	for _, s in kettle.sources do
+		kinds[s.kind] = (kinds[s.kind] or 0) + 1
+	end
+	eq(kinds.commission, 1, "Kettle commission source")
+	eq(kinds.shop, 1, "Kettle shop source")
+	eq(kinds.loot, 2, "Kettle loot sources (Tower Clock and Buried Burrow)")
+	eq(entry(LAMP).availability, "available", "Lamp")
+	eq(entry("pit.melting_clock").availability, "rare", "Clock is a rare drop only")
+	eq(entry("pit.red_queen_tower").availability, "rare", "Tower is a rare drop only")
+	eq(entry("pit.checkerboard_slab").availability, "available", "Slab (shop)")
+	eq(entry("pit.looking_glass_cabinet").availability, "available", "Cabinet (shop)")
+	for _, id in { "pit.founders_lantern", "pit.tick_tock_gearworks", "pit.teacup_press" } do
+		eq(entry(id).availability, "prototype", id)
+	end
+	for _, s in entry("pit.melting_clock").sources do
+		check(not string.find(s.text, "%%"), "exact odds were shown: " .. s.text)
+	end
+end)
+
+test("the catalogue separates definitions, discovery, ownership and visibility", function()
+	local function get(snap, id)
+		for _, e in Catalogue.entries(RealR, snap) do
+			if e.id == id then
+				return e
+			end
+		end
+	end
+	local empty = { instances = {}, discovered = {} }
+	local clock = get(empty, "pit.melting_clock")
+	eq(clock.visibility, "hinted", "an undiscovered drop-only item should be hinted")
+	eq(Catalogue.displayName(clock), "???", "a hinted entry revealed its name")
+	eq(#Catalogue.filter(Catalogue.entries(RealR, empty), { text = "melting" }), 0, "searching found a hinted entry by its hidden name")
+	eq(get(empty, "pit.teacup_press").visibility, "hidden", "a dev-only item should be hidden")
+	check(not table.find(Catalogue.filter(Catalogue.entries(RealR, empty), {}), get(empty, "pit.teacup_press")), "a hidden entry was listed")
+	eq(get(empty, KETTLE).visibility, "full", "a commission/shop item should be fully visible")
+	-- owned before the catalogue existed: shown in full, labelled, not counted as discovered
+	local owned = { instances = { { uid = "u1", def = "pit.melting_clock", mods = {}, loc = nil } }, discovered = {} }
+	local c2 = get(owned, "pit.melting_clock")
+	check(c2.visibility == "full" and c2.ownedBeforeCatalogue and not c2.discovered and c2.owned.total == 1, "owned-before-catalogue state")
+	-- discovered but not owned any more
+	local c3 = get({ instances = {}, discovered = { ["pit.melting_clock"] = 5 } }, "pit.melting_clock")
+	check(c3.visibility == "full" and c3.discovered and c3.owned.total == 0, "discovered-not-owned state")
+	local counts = Catalogue.ownedCounts({ instances = {
+		{ uid = "a", def = KETTLE, loc = nil }, { uid = "b", def = KETTLE, loc = { kind = "pit", x = 0, z = 0, y = 0, rot = 0 } },
+		{ uid = "c", def = KETTLE, loc = { kind = "stored", ["in"] = "x" } } } }, KETTLE)
+	check(counts.carried == 1 and counts.installed == 1 and counts.stored == 1 and counts.total == 3, "owned counts by location")
+	local lines = table.concat(Catalogue.modifierLines(RealR, RealR.Items:get(LAMP)), "\n")
+	check(string.find(lines, "inactive", 1, true) ~= nil, "Curious on the Lamp should be described as inactive")
+end)
+
+test("the first acquisition records a discovery in the same transaction; nothing is inferred", function()
+	local s, p, api = realEnv("kDisc")
+	check(next(p.data.progress.flags) == nil, "a fresh profile should have no flags")
+	check(api.transact("test:grant", function(t) t:grant(p, KETTLE, { origin = "dev" }) end), "grant")
+	local first = p.data.progress.flags["disc." .. KETTLE]
+	check(type(first) == "number", "the discovery was not recorded")
+	check(api.transact("test:grant", function(t) t:grant(p, KETTLE, { origin = "dev" }) end), "second grant")
+	eq(p.data.progress.flags["disc." .. KETTLE], first, "a second copy changed the discovery time")
+	local before = Util.deepCopy(p.data)
+	check(not api.transact("test:grant", function(t)
+		t:grant(p, LAMP, { origin = "dev" })
+		t:currency(p, "cur.marks", -999)
+	end), "an unaffordable transaction succeeded")
+	eq(p.data, before, "a failed transaction recorded a discovery")
+	local e = env()
+	e.adapter.data.kDiscOld = { data = { schemaVersion = 2, createdAt = 1, currencies = {}, stacks = {},
+		instances = { [Uid.new()] = { def = "pit.test", mods = {}, createdAt = 1, origin = "old" } },
+		quarantine = {}, ledger = {}, counters = { tx = 0 }, pit = { rev = 0, scope = "profile" } } }
+	local old = assert(e.store():load("kDiscOld"))
+	check(old.data.progress.flags["disc.pit.test"] == nil, "a discovery was inferred from an old inventory")
+end)
+
+test("shop requests are validated and nothing is taken when refused", function()
+	local s, p, _ = realEnv("kShopBad")
+	local api = shopApi(s, p)
+	local plr = {}
+	local lamp = offer("lamp")
+	local function req(over)
+		local r = { shop = "shop.tea_cart", offer = "lamp", price = Util.deepCopy(lamp.price), requestId = Uid.new() }
+		for k, v in over or {} do
+			r[k] = v
+		end
+		return ShopService.handle(api, plr, r)
+	end
+	local before = Util.deepCopy(p.data)
+	eq(ShopService.handle(api, plr, "lamp please").err, "badRequest", "garbage request")
+	eq(ShopService.handle(api, plr, { shop = "shop.tea_cart", offer = "lamp" }).err, "badRequest", "missing requestId")
+	eq(req({ shop = "shop.black_market" }).err, "unknownShop", "unknown shop")
+	eq(req({ offer = "red_queen_tower" }).err, "unknownOffer", "an offer the shop does not sell")
+	eq(req().err, "notEnough", "buying with no money")
+	eq(p.data, before, "a refused purchase changed the profile")
+	fund(s, p, 100, 100)
+	local funded = Util.deepCopy(p.data)
+	api.near = false
+	eq(req().err, "tooFar", "buying from across the map")
+	api.near = true
+	eq(req({ price = { ["cur.marks"] = 1 } }).err, "priceChanged", "a stale/forged price")
+	eq(req({ price = { ["cur.marks"] = 25, ["res.teacup_shard"] = 10, ["cur.extra"] = 1 } }).err, "priceChanged", "a price with extra entries")
+	api.fail = "unique item limit reached"
+	eq(req().err, "inventoryFull", "a full inventory")
+	api.fail = nil
+	eq(p.data, funded, "a refused purchase took something")
+end)
+
+test("a purchase is one transaction: disclosed item, exact price, attributed, never twice", function()
+	local s, p, api0 = realEnv("kShopOk")
+	api0.advance() -- the starter commission is running (step 1: gather shards yourself)
+	local api = shopApi(s, p)
+	local plr = {}
+	fund(s, p, 60, 25)
+	local lamp = offer("lamp")
+	local rid = Uid.new()
+	local r = ShopService.handle(api, plr, { shop = "shop.tea_cart", offer = "lamp", price = Util.deepCopy(lamp.price), requestId = rid })
+	check(r.ok, "purchase failed: " .. tostring(r.err) .. " " .. tostring(r.detail))
+	local inst = p.data.instances[r.uid]
+	check(inst and inst.def == LAMP, "the wrong item was granted")
+	eq(#inst.mods, 0, "a shop Lamp must have exactly the disclosed (no) modifiers")
+	eq(inst.origin, "shop:shop.tea_cart:lamp", "purchase origin")
+	eq(p.data.currencies["cur.marks"], 35, "Marks after paying 25")
+	eq(p.data.stacks[SHARD], 15, "shards after paying 10")
+	eq(p.data.progress.counters["shop.shop.tea_cart.lamp"], 1, "purchase counter")
+	eq(p.data.progress.counters["spent.cur.marks"], 25, "spent counter")
+	check(p.data.progress.counters["com.starter.gather"] == nil, "buying counted as personal gathering")
+	eq(api0.state().have, 0, "the commission advanced from a purchase")
+	check(type(p.data.progress.flags["disc." .. LAMP]) == "number", "a purchase should record the discovery")
+	-- the same request again (a retry) returns the same answer and buys nothing
+	local again = ShopService.handle(api, plr, { shop = "shop.tea_cart", offer = "lamp", price = Util.deepCopy(lamp.price), requestId = rid })
+	eq(again.uid, r.uid, "a retry returned a different item")
+	eq(#api0.owned(LAMP), 1, "a retried request bought twice")
+	eq(p.data.currencies["cur.marks"], 35, "a retry charged again")
+	-- a new request buys a second one; then the money runs out
+	local r2 = ShopService.handle(api, plr, { shop = "shop.tea_cart", offer = "lamp", price = Util.deepCopy(lamp.price), requestId = Uid.new() })
+	check(r2.ok and r2.uid ~= r.uid, "a second purchase")
+	local r3 = ShopService.handle(api, plr, { shop = "shop.tea_cart", offer = "lamp", price = Util.deepCopy(lamp.price), requestId = Uid.new() })
+	eq(r3.err, "notEnough", "a third purchase without enough shards")
+	eq(#api0.owned(LAMP), 2, "Lamps owned")
+	local ledgerLine = p.data.ledger[#p.data.ledger] -- the second purchase (the refused third wrote nothing)
+	check(ledgerLine and string.find(ledgerLine.reason, "^shop:") ~= nil, "the purchase has no ledger entry")
+end)
+
+test("purchases and discoveries survive leaving and rejoining", function()
+	local s, p, _, e = realEnv("kShopReload")
+	local api = shopApi(s, p)
+	fund(s, p, 40, 0)
+	local cab = offer("cabinet")
+	local r = ShopService.handle(api, {}, { shop = "shop.tea_cart", offer = "cabinet", price = Util.deepCopy(cab.price), requestId = Uid.new() })
+	check(r.ok, "purchase")
+	check(s:release(p), "release")
+	local q = assert(e.store("B", RealR):load("kShopReload"))
+	local inst = q.data.instances[r.uid]
+	check(inst and inst.def == "pit.looking_glass_cabinet" and inst.origin == "shop:shop.tea_cart:cabinet", "the purchase was lost on reload")
+	check(type(q.data.progress.flags["disc.pit.looking_glass_cabinet"]) == "number", "the discovery was lost on reload")
+	eq(q.data.currencies["cur.marks"] or 0, 0, "money after reload")
+	local snap = snapOf(q)
+	local entry
+	for _, x in Catalogue.entries(RealR, snap) do
+		if x.id == "pit.looking_glass_cabinet" then
+			entry = x
+		end
+	end
+	check(entry.discovered and not entry.ownedBeforeCatalogue and entry.owned.total == 1, "catalogue state after reload")
+end)
+
+test("the build list filters by tab and search and keeps its selection", function()
+	local inst = {
+		a = { def = KETTLE, loc = nil, mods = { { id = "mod.swift", value = 12 } } },
+		b = { def = KETTLE, loc = nil, mods = {} },
+		c = { def = LAMP, loc = { kind = "pit", x = 0, z = 0, y = 0, rot = 0 }, mods = {} },
+		d = { def = LAMP, loc = { kind = "stored", ["in"] = "z" }, mods = {} },
+	}
+	eq(#PitView.listItems(inst, RealR, "carried", nil), 2, "carried rows")
+	eq(#PitView.listItems(inst, RealR, "installed", nil), 1, "installed rows")
+	eq(#PitView.listItems(inst, RealR, "stored", nil), 1, "stored rows")
+	local swift = PitView.listItems(inst, RealR, "carried", "swift")
+	check(#swift == 1 and swift[1].uid == "a", "search by modifier")
+	eq(#PitView.listItems(inst, RealR, "carried", "lamp"), 0, "search by name within the tab")
+	local rows = PitView.listItems(inst, RealR, "carried", nil)
+	local k = PitView.keepSelection(rows, "b", 1)
+	eq(rows[k].uid, "b", "selection should follow the item")
+	inst.a = nil -- the row above disappears (placed elsewhere)
+	local rows2 = PitView.listItems(inst, RealR, "carried", nil)
+	eq(rows2[PitView.keepSelection(rows2, "b", k)].uid, "b", "selection kept after the list changed")
+	eq(PitView.keepSelection({}, "gone", 3), 1, "empty list")
+	eq(PitView.variantLabel(RealR, {}), "plain", "variant label")
+end)
+
+test("influence links and move previews match the authoritative evaluation", function()
+	local s, p, api = realEnv("kLinks")
+	check(api.transact("test:grant", function(t)
+		t:grant(p, KETTLE, { mods = {}, origin = "dev" })
+		t:grant(p, KETTLE, { mods = {}, origin = "dev" })
+		t:grant(p, LAMP, { mods = {}, origin = "dev" })
+	end), "grant")
+	local k1, k2 = api.owned(KETTLE)[1], api.owned(KETTLE)[2]
+	local lamp = api.owned(LAMP)[1]
+	api.place(k1, 0, 0)
+	api.place(k2, 2, 0)
+	api.place(lamp, 4, 4)
+	local before = PitService.effectsFor(p)
+	local l0 = PitView.links(before, lamp)
+	check(#l0.outgoing == 0 and #l0.idle == 1, "a distant Lamp should reach nothing")
+	-- preview moving the Lamp between the Kettles, on a copy
+	local copy = {}
+	for uid, i in p.data.instances do
+		copy[uid] = { def = i.def, loc = i.loc, mods = i.mods }
+	end
+	copy[lamp] = { def = LAMP, loc = { kind = "pit", x = 1, z = 0, y = 0, rot = 0 }, mods = {} }
+	local preview = PitEffects.evaluate(copy, RealR)
+	local gained, lost = PitView.linkDiff(before, preview, lamp)
+	eq(#gained, 2, "the preview should gain a link to each Kettle")
+	eq(#lost, 0, "nothing lost")
+	-- do the real move and compare
+	api.place(lamp, 1, 0)
+	local after = PitService.effectsFor(p)
+	local l1 = PitView.links(after, lamp)
+	eq(#l1.outgoing, 2, "after the move the Lamp boosts both Kettles")
+	eq(after.totals["yield.res.teacup_shard"], preview.totals["yield.res.teacup_shard"], "preview total differs from the real total")
+	local inK1 = PitView.links(after, k1).incoming
+	check(#inK1 == 1 and inK1[1].source == lamp, "the Kettle's incoming link")
+	-- regions use the same adjacency as the evaluator; a stored/carried Lamp emits nothing
+	local region = PitView.regionCells(RealR.Items:get(LAMP), { kind = "pit", x = 1, z = 0, y = 0, rot = 0 }, RealR.Items:get(LAMP).effects[1], Balance.Pit)
+	local hasK1Cell = false
+	for _, c in region do
+		if c.x == 0 and c.z == 0 and c.y == 0 then
+			hasK1Cell = true
+		end
+	end
+	check(hasK1Cell, "the Lamp's region should include the touching Kettle's cell")
+	api.transact("test:unplace", function(t)
+		t:locate(p, lamp, nil)
+	end)
+	eq(#PitView.links(PitService.effectsFor(p), k1).incoming, 0, "a carried Lamp still boosted a Kettle")
 end)
 
 ---------------------------------------------------------------- runner

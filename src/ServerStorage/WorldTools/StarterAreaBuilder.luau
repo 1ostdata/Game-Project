@@ -18,6 +18,7 @@ B.DEFAULTS = {
 	beaconHeight = 92,
 	ring = Vector3.new(300, 100, -72), -- Tea Garden lawn, off the main path
 	ringRadius = 7,
+	cart = Vector3.new(-42, 100, 30), -- the March Hare's Tea Cart, beside the route between the bridges (slice 2)
 }
 
 local INK = Color3.fromRGB(46, 30, 60)
@@ -222,6 +223,48 @@ local function buildRing(folder, cfg)
 	m.Parent = folder
 end
 
+-- The March Hare's Tea Cart (Milestone 5, slice 2): a striped cart with a canopy, a teapot sign and the Hare.
+local function buildCart(folder, cfg)
+	local m = Instance.new("Model")
+	m.Name = "TeaCart"
+	local at = cfg.cart
+	local wood = Color3.fromRGB(168, 112, 70)
+	local stripeA, stripeB = Color3.fromRGB(232, 92, 110), Color3.fromRGB(252, 240, 222)
+	part(m, { Name = "Counter", Size = Vector3.new(12, 4, 5), Position = at + Vector3.new(0, 2.6, 0), Color = wood })
+	for i, x in { -5, 5 } do
+		cyl(m, "Wheel" .. i, at + Vector3.new(x, 0, -2.8), 0.6, 4.2, Color3.fromRGB(90, 60, 40))
+	end
+	for _, x in { -5.6, 5.6 } do
+		for _, z in { -2.2, 2.2 } do
+			part(m, { Name = "Pole", Size = Vector3.new(0.5, 7, 0.5), Position = at + Vector3.new(x, 8, z), Color = wood })
+		end
+	end
+	for i = 0, 5 do -- striped canopy
+		part(m, { Name = "Stripe", Size = Vector3.new(2.2, 0.4, 6.4), Position = at + Vector3.new(-5.5 + i * 2.2, 11.6, 0),
+			Color = if i % 2 == 0 then stripeA else stripeB })
+	end
+	-- wares on the counter: tiny kettle, lamp, slab and cabinet
+	cyl(m, "WareKettle", at + Vector3.new(-4, 4.6, 0), 1.2, 1.4, Color3.fromRGB(196, 120, 90))
+	cyl(m, "WareLampStem", at + Vector3.new(-1.5, 4.6, 0), 1.4, 0.4, CREAM)
+	ball(m, "WareLampCap", at + Vector3.new(-1.5, 6.2, 0), 1.3, Color3.fromRGB(236, 96, 120), { Material = Enum.Material.Neon })
+	part(m, { Name = "WareSlab", Size = Vector3.new(2, 0.3, 2), Position = at + Vector3.new(1.3, 4.75, 0), Color = Color3.fromRGB(60, 60, 70) })
+	part(m, { Name = "WareCabinet", Size = Vector3.new(1.1, 2.2, 1.1), Position = at + Vector3.new(4, 5.7, 0), Color = Color3.fromRGB(180, 210, 230), Material = Enum.Material.Glass, Transparency = 0.3 })
+	-- the March Hare, behind the counter
+	local fur = Color3.fromRGB(184, 150, 116)
+	local hare = ball(m, "Hare", at + Vector3.new(0, 5.6, 3.6), 4, fur)
+	hare:SetAttribute("NpcId", "npc.march_hare") -- GuideClient: F opens this keeper's shop
+	ball(m, "HareHead", at + Vector3.new(0, 8.6, 3.4), 3, fur)
+	for _, x in { -0.8, 0.8 } do
+		part(m, { Name = "Ear", Size = Vector3.new(0.7, 3.4, 0.4), CFrame = CFrame.new(at + Vector3.new(x, 11.2, 3.6)) * CFrame.Angles(0, 0, math.rad(x * 12)), Color = fur })
+	end
+	part(m, { Name = "Hat", Size = Vector3.new(0.3, 0.3, 0.3), Position = at + Vector3.new(0, 10.2, 3.4), Color = INK })
+	local sign = part(m, { Name = "Sign", Size = Vector3.new(9, 2.2, 0.3), Position = at + Vector3.new(0, 13.4, -1), Color = CREAM })
+	faceText(sign, Enum.NormalId.Front, "TEA CART", INK)
+	faceText(sign, Enum.NormalId.Back, "TEA CART", INK)
+	billboard(hare, "The March Hare's Tea Cart", 12.5, 140, UDim2.fromOffset(280, 34), GOLD)
+	m.Parent = folder
+end
+
 function B.build(cfg)
 	local c = table.clone(B.DEFAULTS)
 	for k, v in cfg or {} do
@@ -241,6 +284,7 @@ function B.build(cfg)
 	buildArch(folder, "PitHallArch", c.pitArchX, c, "YOUR PIT  \u{00B7}  THE PIT HALL", "BACK TO THE MIDDLE", Color3.fromRGB(176, 140, 214))
 	buildBeacon(folder, c)
 	buildRing(folder, c)
+	buildCart(folder, c)
 	folder.Parent = world
 	return folder
 end

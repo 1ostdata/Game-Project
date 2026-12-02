@@ -201,15 +201,45 @@ local function waitingLine(): string
 	return if n then string.format("\nAll Pit bays are busy: you are #%d in line for the next one.", n) else ""
 end
 
+-- After a commission is finished, its optional "ideas" (Milestone 5 slice 2) take the tracker's place.
+local function finishedWithIdeas()
+	local v = guideView()
+	for _, c in if v then v.commissions else {} do
+		local def = R.Commissions:get(c.id)
+		if def and c.done and def.ideas and #def.ideas > 0 then
+			return def
+		end
+	end
+	return nil
+end
+
 local function refreshTracker()
 	local v = guideView()
 	local hidden = if localHidden ~= nil then localHidden else (v and v.hidden)
 	local def, c = currentCommission()
+	if v and not def then
+		local done = finishedWithIdeas()
+		if done then
+			tracker.Visible = not hidden
+			chip.Visible = hidden == true
+			skipBtn.Visible = false
+			tHeader.Text = "WHAT NEXT?  \u{00B7}  all optional"
+			tTitle.Text = "Ideas"
+			tProgress.Text = ""
+			local lines = {}
+			for _, line in done.ideas do
+				table.insert(lines, "\u{2022} " .. line)
+			end
+			tHint.Text = table.concat(lines, "\n")
+			return
+		end
+	end
 	if not v or not def then
 		tracker.Visible = false
 		chip.Visible = false
 		return
 	end
+	skipBtn.Visible = true
 	tracker.Visible = not hidden
 	chip.Visible = hidden == true
 	local step = def.steps[c.index]
@@ -288,6 +318,9 @@ local function npcLine(def): string
 			elseif com.outro and idleIndex == 0 then
 				idleIndex = 1
 				return com.outro
+			elseif def.after and #def.after > 0 then
+				idleIndex = idleIndex % #def.after + 1
+				return def.after[idleIndex]
 			end
 		end
 	end
@@ -313,6 +346,23 @@ local function closeDialog()
 end
 
 okBtn.MouseButton1Click:Connect(closeDialog)
+
+-- shopkeepers (Milestone 5 slice 2): F opens their shop in ShopClient instead of a conversation
+local function shopClient()
+	return script.Parent:FindFirstChild("ShopClient")
+end
+local function shopOpen(): boolean
+	local sc = shopClient()
+	local f = sc and sc:FindFirstChild("IsOpen")
+	return f ~= nil and f:Invoke() == true
+end
+local function openShop(n)
+	local sc = shopClient()
+	local ev = sc and sc:FindFirstChild("Open")
+	if ev then
+		ev:Fire(n.def.shop, n.part)
+	end
+end
 guideBtn.MouseButton1Click:Connect(function()
 	local v = guideView()
 	local hidden = if localHidden ~= nil then localHidden else (v and v.hidden == true)
@@ -323,13 +373,14 @@ end)
 -- While build mode pauses the ball (the controller's input lock), the build panels use the left side, so the
 -- tracker moves to the lower right.
 local TRACKER_POS = tracker.Position
-local TRACKER_BUILD_POS = UDim2.new(1, -312, 1, -230)
+local TRACKER_BUILD_POS = UDim2.new(1, -312, 1, -74) -- bottom edge just above the ability HUD
 RunService.Heartbeat:Connect(function()
 	local building = Controller.state.testLock == true
 	local pos = if building then TRACKER_BUILD_POS else TRACKER_POS
 	if tracker.Position ~= pos then
-		tracker.Position = pos
-		chip.Position = pos
+		local anchor = if building then Vector2.new(0, 1) else Vector2.zero
+		tracker.Position, tracker.AnchorPoint = pos, anchor
+		chip.Position, chip.AnchorPoint = pos, anchor
 	end
 	local root = Controller.state.root
 	local best, bestD = nil, math.huge
@@ -347,9 +398,10 @@ RunService.Heartbeat:Connect(function()
 	if talkingTo and (not best or best.def ~= talkingTo) then
 		closeDialog()
 	end
-	prompt.Visible = best ~= nil and talkingTo == nil
+	prompt.Visible = best ~= nil and talkingTo == nil and not shopOpen()
 	if best then
-		prompt.Text = "   F   Talk to " .. best.def.name .. "   "
+		prompt.Text = if best.def.shop then "   F   Browse " .. (R.Shops:get(best.def.shop) and R.Shops:get(best.def.shop).name or best.def.name) .. "   "
+			else "   F   Talk to " .. best.def.name .. "   "
 	end
 end)
 
@@ -360,6 +412,8 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	if input.KeyCode == Enum.KeyCode.F then
 		if talkingTo then
 			closeDialog()
+		elseif nearNpc and nearNpc.def.shop then
+			openShop(nearNpc) -- toggles the shop panel (ShopClient)
 		elseif nearNpc then
 			openDialog(nearNpc.def)
 		end
@@ -439,6 +493,17 @@ if RunService:IsStudio() then
 				openDialog(nearNpc.def)
 			end
 			return dialog.Visible and dText.Text or nil
+		elseif cmd == "pressF" then -- the same as pressing F
+			if talkingTo then
+				closeDialog()
+			elseif nearNpc and nearNpc.def.shop then
+				openShop(nearNpc)
+				return "shop"
+			elseif nearNpc then
+				openDialog(nearNpc.def)
+				return dText.Text
+			end
+			return nil
 		elseif cmd == "close" then
 			closeDialog()
 			return true

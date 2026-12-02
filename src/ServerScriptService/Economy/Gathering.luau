@@ -1,7 +1,8 @@
 -- Gathering: server-authoritative collection of gathering spots ("nodes") in the open world (Milestone 2).
 -- The server watches each player's ball (read-only: position, velocity and the Slamming attribute of the
 -- fighter model) and decides every pickup itself. There is no client request to claim a spot.
---   touch  the ball's path this frame passes within (spot radius + ball radius) of the spot
+--   touch  the ball's path this frame passes within (spot radius + ball radius) of the spot, arriving from outside
+--          that reach (D-037: resting inside a spot never collects it again; roll out and back in)
 --   speed  as touch, at or above the spot's minimum horizontal speed
 --   slam   a Slam landed within the slam radius of the spot in the last Balance.Gather.SlamLandWindow seconds
 -- Each spot has its own timer per player (D-030), and a player can collect at most
@@ -65,8 +66,14 @@ function G.gateOk(def, nodePos: Vector3, obs, P): (boolean, string?)
 		end
 		return true
 	end
-	if G.segmentDistance(obs.prev, obs.pos, nodePos) > def.radius + obs.ballRadius then
+	local reach = def.radius + obs.ballRadius
+	if G.segmentDistance(obs.prev, obs.pos, nodePos) > reach then
 		return false, "range"
+	end
+	-- D-037 (S-009): a spot only counts when the ball arrives, i.e. its previous position was outside the reach.
+	-- A ball resting inside a spot no longer collects it again at every respawn; roll out and back in instead.
+	if (obs.prev - nodePos).Magnitude <= reach then
+		return false, "alreadyInside"
 	end
 	if def.gate == "speed" then
 		local need = def.minSpeed or P[def.minSpeedParam]

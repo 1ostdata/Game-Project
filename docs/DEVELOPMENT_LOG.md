@@ -6,6 +6,199 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Idle gathering fix (S-009 → D-037), on the slice 2 branch
+
+The creative director approved S-009. A touch or speed spot now counts only when the ball **arrives**: its
+previous position must be outside the spot's reach (spot radius + ball radius).
+- A ball resting inside a spot no longer collects it again at every respawn; rolling out and back in does.
+- A teleport onto a spot still gives nothing, as before (the sweep starts at the new position).
+- Slam spots are unchanged (they already need a Slam).
+- Timers, caps, rewards and odds are unchanged.
+
+**Files**: `ServerScriptService/Economy/Gathering` (`gateOk`, one extra check), `Tests`.
+
+**Tests (actual results)**: **71 automated tests pass**.
+- The two gate checks that counted a ball standing still inside reach now roll in from outside.
+- New test:
+  - standing still inside, moving within, or a fast ball already inside a speed spot: no pickup
+  - re-entering: a pickup
+  - an idle ball over 600 frames and several respawns collects exactly once
+  - a teleport onto a spot gives nothing
+
+**Live check (Studio, actual)**: rolled onto token tg.t0.3, collected once (at 1 s). Rested on top of it for
+95 s (two respawns' worth): no further pickup. Rolled out and back in: collected again (at 96 s).
+
+**Effect on players**: standing on a token no longer farms it. Normal sweeps are unchanged (every pass enters the
+spot from outside). All 90 scripts verified byte-for-byte; ModeHub unchanged. Place saved (version 104).
+
+---
+
+## 2026-12-01 — Milestone 5, slice 2: Curiosity Catalogue, Tea Cart shop and Pit readability (Issue #7)
+
+Assignment: [Issue #7](https://github.com/1ostdata/Game-Project/issues/7) (deliverable B of Issue #5). Proposal posted
+on the issue and approved by the creative director (D-036). Branch `claude/milestone-5b`, **stacked on
+`claude/milestone-5` (PR #6 → #4 → #2); nothing merged**.
+
+**What players get**
+
+- **The Curiosity Catalogue** (K, or the CATALOGUE button next to ECON):
+  - search and filters for category, rarity, availability and owned
+  - each entry shows name, rarity, tags, footprint and height, effects in plain language, and modifiers
+    (inactive ones marked "inactive" with the reason)
+  - **Where to get it**, derived from the real loot tables, commissions and shops; drop chances shown as
+    rare/uncommon/common, never exact odds
+  - an authored "Possibilities" line
+  - **Yours**: counts carried/installed/stored, each copy with its modifiers and current effect, and a
+    side-by-side compare of two copies
+- **Spoiler rule**:
+  - drop-only items you haven't found show as "???" with a hint (search never matches their hidden name)
+  - dev-only items (Founder's Lantern, Gearworks, Press) are hidden unless owned, then labelled prototype
+- **The March Hare's Tea Cart**, a striped cart beside the route between the bridges. F to browse.
+  - Every offer shows exactly what you receive (unmodified item, footprint) and its price.
+  - Buy asks for confirmation; you can leave without buying.
+  - Prices (experimental): Lamp 25 Marks + 10 Shards, Kettle 30 + 15, Slab 15 + 10, Cabinet 40 Marks.
+  - Unaffordable offers are greyed out with "(not enough yet)".
+- **Build mode**:
+  - **list**: a search box and Carried / Installed / Stored tabs (mouse, or T to switch), each row with its
+    variant and UID tail; the highlighted item survives updates and filters. Installed rows select the
+    item; Stored rows retrieve it.
+  - **influence lines (V)**: gold = what the selected item boosts, blue = what boosts it, red = inactive,
+    faint squares = the cells its local effects reach; items above the current layer draw faint
+  - **inspector**: lists the same links in text
+  - **move/place preview**: lists the links gained or lost next to the total change
+- **After the commission**:
+  - the tracker becomes an optional "What next?" card with four ideas (the cart, the Heights, the sleeping
+    mushrooms, the catalogue), dismissable with J
+  - the Dormouse's lines rotate through the same directions
+  - step 1's hint adds "Tokens come back after a short while" (S-008 wording only; the count is still 8)
+
+**How it works**
+
+- `Economy.Catalogue` (shared, pure): definitions, derived sources and availability, and the personal state.
+  - Discovered: persisted, `progress.flags["disc.<item>"]`, sent in the snapshot as `discovered`.
+  - Owned: derived from the snapshot.
+  - "Owned now (found before the catalogue existed)" is shown, and labelled, when an item is owned but has no
+    discovery record.
+- **Discovery** is written by `Transactions` in the same transaction as the first grant or move-in of an
+  item, from any source. Nothing is inferred for older profiles. No schema bump: it uses the v3 `progress` maps.
+- `ShopService` checks every request:
+  - the shop and offer
+  - the server-side ball distance to the keeper (talk radius + 6 studs)
+  - the price shown vs the current price ("priceChanged")
+  - the profile, the balance and item capacity (inside the transaction)
+  - a rate limit (0.4 s)
+
+  Payment, the item (`origin = "shop:<shop>:<offer>"`, the offer's fixed modifier list) and the counters
+  `shop.<shop>.<offer>` and `spent.<id>` are one transaction. The last 20 requestIds per player are cached,
+  so a retry returns the first answer. Purchases never touch gathering counters.
+- `PitView` (shared, pure): list filter and tabs, selection keeping, links read from the authoritative
+  `PitEffects` breakdown, links gained/lost, and effect regions (the same adjacency/above/below definitions as
+  `PitGrid.spatialContext`).
+- New definitions:
+  - `Defs/Shops/TeaCart`
+  - Npc `npc.march_hare` (`shop = ...`)
+  - Dormouse `after` lines
+  - commission `ideas`
+  - item `devOnly` and `catalogue { hint, possibility }`
+
+  All are validated at load (`Validate.shop` refuses dev-only items, modifiers outside the pool, bad prices and
+  a keeper mismatch).
+
+**Item availability**: unchanged loot odds. Slab and Cabinet now have a source (the cart); Clock and Tower stay
+drop-only; Gearworks, Press and Lantern stay dev-only.
+
+**Files**
+
+- New: `Catalogue`, `PitView`, `ShopService`, `Defs/Shops/TeaCart`, `Remotes/Shop`, `CatalogueClient`,
+  `ShopClient`.
+- Changed: `Defs/Items/PitItems`, `Defs/Npcs/Npcs`, `Defs/Commissions/Starter` (texts, ideas), `Validate`,
+  `Registries`, `Transactions` (discovery), `Service` (snapshot `discovered`), `Main`, `GuideClient`,
+  `PitClient`, `WorldTools/StarterAreaBuilder` (cart), `Tests`.
+
+**Authoring**
+
+- **Add a shop offer:** add `{ id, item, mods = {}, price = { [id] = n }, why }` to a shop in `Defs/Shops`.
+  The server, the shop panel and the catalogue's "where to get it" all read it. The validator refuses dev-only
+  items and modifiers outside the item's pool.
+- **Add a hint to a drop-only item:** set `catalogue = { hint = "...", possibility = "..." }` on its
+  definition.
+- **Mark a prototype:** set `devOnly = true`.
+
+**Developer controls**: Studio-only hooks `CatalogueClientTest`, `ShopClientTest`, and new
+`PitClientTest`/`GuideClientTest` commands (tab, search, rows, key, select, links, previewAt, pressF).
+
+**Tests (actual results)**
+
+- **70 automated tests pass**: 61 earlier ones plus 9 new:
+  - shop/catalogue definition validation and broken-offer rejection
+  - availability derived from the real registries (matches the audit)
+  - definition vs discovery vs ownership vs visibility, with nothing inferred
+  - discovery in the same transaction (failed transactions record nothing; old saves get none)
+  - refused purchases take nothing: garbage, unknown shop/offer, too far, stale or extra price, not enough,
+    full inventory
+  - a purchase is one transaction: unmodified item, exact price, origin and counters, no gathering credit, a
+    retry with the same requestId buys once, a ledger entry
+  - purchases and discoveries survive a reload on another server
+  - list tabs, search and selection keeping
+  - influence links and the move preview equal the evaluation after the real move (the same total; a carried
+    Lamp emits nothing)
+- **Mutation checks**:
+  - removing the retry cache fails the purchase test
+  - removing the price check fails the validation test
+  - removing the discovery write fails 3 tests
+
+**End-to-end playtest (scripted, fresh in-memory profile, no dev grants until the final visual check; actual
+results)**
+
+- Spawn: catalogue opened with 6 entries visible (Clock and Tower as "???", dev items hidden). The Kettle page
+  listed its 4 real sources.
+- Commission: one sweep gave 8 shards → Kettle. Installed it (Enter on the highlighted list row, then the
+  place request). Two more sweeps gave "+1 Pit" → Lamp + Kettle. Lamp at (4,3) next to the Kettle completed
+  the commission.
+  - Totals at that point: **29 Marks and 22 Shards**.
+  - Tracker switched to "What next?".
+  - The Dormouse's outro named the cart, the Heights, the mushrooms and K.
+- Cart: "F  Browse The March Hare's Tea Cart" from 12 studs. First Buy → "Pay 25 Marks + 10 Teacup Shard for 1
+  Mushroom Lamp (no modifiers)? Press Confirm". Confirm → bought. Balance 29 → 4 Marks, 22 → 12 Shards; the
+  Lamp has no modifiers. The other offers show as not affordable.
+- Placed the bought Lamp:
+  - preview "Teacup Shard yield +2.2 pp, Links: + Mushroom Lamp → Hatter's Kettle"
+  - after placing, the Kettle's inspector reads "Boosted by ← Mushroom Lamp +20.0%" twice
+  - the catalogue Lamp page: "Discovered. You own 2: 0 carried, 2 installed", each copy with its effect
+- Visual check of the lines (dev kit, labelled): Melting Clock above four Kettles drew four gold links; the
+  tracker sat bottom-right above the ability HUD.
+- **Found and fixed in this run**:
+  - the shop's Buy buttons were pushed above the text by the list layout
+  - link lines were hidden inside the item blocks (now drawn above them)
+  - the "Ideas" card overlapped the ability HUD in build mode
+- Verification: all 90 scripts match the place byte-for-byte; ModeHub's combined hash is unchanged
+  (1415791416, same as slice 1). Place saved (version 103).
+
+**Found, not changed (needs a decision): idle gathering.** The first playtest was left running while the
+session was paused for about 162 minutes. The ball rested inside a teacup token's pickup radius and collected
+it again at every 45 s respawn: 235 gathers with no input. This is the Milestone 2 touch-gate rule (a ball
+standing inside the radius counts), not something this slice changed. It conflicts with D-005 (80 % active).
+Proposed fix (S-009): a spot only counts when the ball enters its radius, i.e. the previous frame was outside.
+Not changed because it alters an approved gathering rule.
+
+**Not verified / limitations**
+
+- No human playtest. Scripted only; the human new-player checklist from slice 1 still applies.
+  Add: open K after the commission, find the cart, buy something, and say what the lines mean.
+- Mouse clicks in the scrolling lists (the catalogue list, the build list): Studio input injection can't reach
+  them. Keyboard paths and the same click handlers were driven through the test hooks.
+- Real DataStore saving (O-006), multiplayer, live bay handoff, death/respawn exit: unchanged, not verified.
+- The catalogue is client-side from the owner's snapshot; other players' inventories are never sent.
+- Shop prices and catalogue texts are experimental. The catalogue lists Pit items only (no resource pages yet).
+- Batch/swap placement and undo are still deferred (ownership risk).
+
+**Decisions**: D-036 recorded. New suggestion S-009 (idle gathering). O-003, O-006, O-010..O-015 unchanged.
+
+**Next step**: creative director review of PR (slice 2) and a human playtest; decision on S-009; then
+deliverable C (collections, the sleeping-ring discovery, the benchmark).
+
+---
+
 ## 2026-12-01 — Milestone 5, slice 1: first complete player loop (Issue #5, deliverable A)
 
 Assignment: [Issue #5](https://github.com/1ostdata/Game-Project/issues/5). Proposal posted on the issue first and

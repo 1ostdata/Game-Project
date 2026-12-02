@@ -14,10 +14,17 @@
 return {
 	{ id = "com.starter", name = "The Dormouse's Commission", giver = "npc.dormouse", autoStart = true,
 		intro = "Mm? Oh, a new ball. The Hatter keeps losing his teacups in the garden. Help me tidy up and I'll see you get something to brew with.",
-		outro = "Splendid. That's all I needed. The garden has higher places I've never reached, with rarer things up there. And something under glass in the garden that won't wake up. Afraid of the dark, I think.",
+		outro = "Splendid. That's all I needed. What next is up to you: the March Hare's cart sells basic pieces, the garden's higher places hide rarer things, and something under glass won't wake up. Afraid of the dark, I think. Press K for your catalogue.",
+		-- optional directions shown after the commission (Milestone 5 slice 2); none is a requirement or a waypoint
+		ideas = {
+			"Visit the March Hare's Tea Cart (striped canopy, a short roll from the spawn) for basic pieces.",
+			"Reach the Tea Garden's higher spots: rarer finds live up there.",
+			"Look at the sleeping mushrooms under glass. Nothing wakes them yet.",
+			"Open the catalogue (K) to see what you've found and where things come from.",
+		},
 		steps = {
 			{ id = "gather", title = "Gather Teacup Shards",
-				hint = "Roll into the teacup tokens in the Tea Garden: east, over the bridge.",
+				hint = "Roll into the teacup tokens in the Tea Garden: east, over the bridge. Tokens come back after a short while.",
 				talk = "The Tea Garden is east, over the bridge. Roll into the little teacup tokens. Eight shards of your own gathering, and I'll send you one of the Hatter's spare kettles.",
 				verify = { kind = "gathered", item = "res.teacup_shard", source = "base", count = 8 },
 				rewards = { items = { "pit.hatters_kettle" } } },

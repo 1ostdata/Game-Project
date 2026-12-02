@@ -7,3 +7,4 @@ require(script.Parent.Gathering).start(Service) -- Milestone 2: open-world gathe
 local PitService = require(script.Parent.PitService)
 PitService.start(Service) -- Milestone 3: The Pit
 require(script.Parent.Commissions).start(Service, PitService) -- Milestone 5: starter commission and guidance
+require(script.Parent.ShopService).start(Service) -- Milestone 5 slice 2: the Tea Cart (fixed-offer shops)

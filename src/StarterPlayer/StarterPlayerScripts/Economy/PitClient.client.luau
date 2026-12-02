@@ -18,6 +18,7 @@ local R = require(Economy:WaitForChild("Registries"))
 local Balance = require(Economy:WaitForChild("Balance"))
 local PitGrid = require(Economy:WaitForChild("PitGrid"))
 local PitEffects = require(Economy:WaitForChild("PitEffects"))
+local PitView = require(Economy:WaitForChild("PitView")) -- list filter, selection, influence links (Milestone 5 slice 2)
 local State = require(script.Parent:WaitForChild("EconomyState"))
 local remote = Economy:WaitForChild("Remotes"):WaitForChild("PitCommand")
 local player = Players.LocalPlayer
@@ -122,8 +123,10 @@ corner(topBar, 8)
 local status = make("TextLabel", {
 	AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -150), Size = UDim2.fromOffset(640, 28), Visible = false,
 	BackgroundColor3 = Color3.fromRGB(28, 24, 42), BackgroundTransparency = 0.1, TextColor3 = INK, Font = Enum.Font.Gotham, TextSize = 14, Text = "",
+	TextWrapped = true, AutomaticSize = Enum.AutomaticSize.Y, -- previews can list gained / lost links
 }, gui)
 corner(status, 8)
+make("UIPadding", { PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, status)
 
 local HELP_TEXT = table.concat({
 	"BUILD MODE CONTROLS",
@@ -133,12 +136,14 @@ local HELP_TEXT = table.concat({
 	"Select: click an installed item   -   M move   -   X remove to inventory",
 	"Cancel: right-click or Backspace   -   WASD pan   -   mouse wheel zoom",
 	"P effects summary   -   H this help   -   B leave build mode",
+	"List: type to search, T or the tabs switch Carried / Installed / Stored",
+	"V influence lines: gold = what it boosts, blue = what boosts it, red = inactive",
 	"",
 	"Under the preview: the exact cells the item fills. On the layer below:",
 	"support squares (green = supported, red = missing).",
 }, "\n")
 local help = make("TextLabel", {
-	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(520, 250), Visible = false,
+	AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.45), Size = UDim2.fromOffset(560, 290), Visible = false,
 	BackgroundColor3 = Color3.fromRGB(24, 21, 34), BackgroundTransparency = 0.04, TextColor3 = INK, Font = Enum.Font.Gotham, TextSize = 15,
 	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Text = HELP_TEXT, ZIndex = 6,
 }, gui)
@@ -168,6 +173,28 @@ end
 local invPanel, invList = panel("Inventory", UDim2.fromOffset(12, 325), UDim2.fromOffset(260, 290), "Carried Pit items")
 local inspPanel, inspList = panel("Inspector", UDim2.fromOffset(12, 625), UDim2.fromOffset(260, 280), "Inspector")
 local sumPanel, sumList = panel("Summary", UDim2.new(1, -302, 0, 325), UDim2.fromOffset(290, 400), "Pit effects  (P)")
+
+-- list header (Milestone 5 slice 2): search box and Carried / Installed / Stored tabs above the item list
+invPanel:FindFirstChildWhichIsA("TextLabel").Text = "Pit items"
+invList.Position = UDim2.fromOffset(0, 84)
+invList.Size = UDim2.new(1, 0, 1, -84)
+local invSearch = make("TextBox", {
+	Name = "Search", Position = UDim2.fromOffset(0, 24), Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = Color3.fromRGB(44, 38, 62),
+	TextColor3 = INK, PlaceholderText = "Search items or modifiers...", PlaceholderColor3 = DIM, Font = Enum.Font.Gotham, TextSize = 13,
+	Text = "", ClearTextOnFocus = false, TextXAlignment = Enum.TextXAlignment.Left,
+}, invPanel)
+corner(invSearch, 5)
+make("UIPadding", { PaddingLeft = UDim.new(0, 6) }, invSearch)
+local TAB_LABEL = { carried = "Carried", installed = "Installed", stored = "Stored" }
+local tabButtons = {}
+for i, t in PitView.TABS do
+	local tb = make("TextButton", {
+		Name = "Tab_" .. t, Position = UDim2.new((i - 1) / 3, 1, 0, 52), Size = UDim2.new(1 / 3, -2, 0, 26),
+		BackgroundColor3 = Color3.fromRGB(52, 44, 76), TextColor3 = INK, Font = Enum.Font.GothamBold, TextSize = 12, Text = TAB_LABEL[t],
+	}, invPanel)
+	corner(tb, 5)
+	tabButtons[t] = tb
+end
 
 local function clear(list)
 	for _, c in list:GetChildren() do
@@ -287,6 +314,28 @@ local function effectLines(uid: string, ev): { string }
 	return lines
 end
 
+-- Influence links of one item as text (from the authoritative breakdown, PitView.links).
+local function linkText(h, dir: string): string
+	local other = if dir == "out" then h.target else h.source
+	return string.format("%s %s %+.1f%% (%s%s)", if dir == "out" then "\u{2192}" else "\u{2190}", itemName(other), h.magnitude, h.stage,
+		if h.active then "" else ", inactive")
+end
+
+local function influenceLines(uid: string, ev): { string }
+	local l = PitView.links(ev, uid)
+	local lines = {}
+	for _, h in l.outgoing do
+		table.insert(lines, "Boosts " .. linkText(h, "out"))
+	end
+	for _, h in l.incoming do
+		table.insert(lines, "Boosted by " .. linkText(h, "in"))
+	end
+	for _, a in l.idle do
+		table.insert(lines, string.format("Reaches nothing yet (%s +%.0f%%)%s", a.target, a.percent, if a.active then "" else ": " .. tostring(a.condition)))
+	end
+	return lines
+end
+
 local function deltaText(before, after): string
 	local d = PitEffects.diff(before, after)
 	local parts = {}
@@ -328,6 +377,79 @@ local function drawGrid(b)
 	b.grid = f
 end
 
+-- Influence lines (Milestone 5 slice 2): gold = this item boosts that one, blue = that one boosts this item,
+-- red = inactive; faint squares = the cells its local effects reach. Drawn from PitView.links (the authoritative
+-- breakdown) for the selected item, or for the item being placed/moved at the previewed spot.
+local OUT_COLOR = Color3.fromRGB(255, 200, 90)
+local IN_COLOR = Color3.fromRGB(110, 200, 255)
+local OFF_COLOR = Color3.fromRGB(255, 90, 90)
+local function drawLinks(b, uid: string?, inst, ev)
+	if b.links then
+		b.links:ClearAllChildren()
+	end
+	if not uid or b.showLinks == false or not ev or not ev.ok then
+		return
+	end
+	-- line ends sit just above each item's top, so the lines read clearly from the build camera
+	local function center(u)
+		local i = inst[u]
+		local def = i and R.Items:get(i.def)
+		if not def or not PitGrid.isPit(i.loc) then
+			return nil
+		end
+		local top = PitGrid.worldSize(def, cfg).Y / 2 + 1.5
+		return PitGrid.worldCFrame(b.origin, def, i.loc, cfg).Position + Vector3.new(0, top, 0), i.loc.y > b.layer
+	end
+	local function line(a: Vector3, z: Vector3, color: Color3, faint: boolean)
+		local d = (z - a).Magnitude
+		if d < 0.1 then
+			return
+		end
+		make("Part", {
+			Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon,
+			Color = color, Transparency = if faint then 0.7 else 0.15, Size = Vector3.new(0.45, 0.45, d),
+			CFrame = CFrame.lookAt((a + z) / 2, z),
+		}, b.links)
+		make("Part", { -- arrowhead near the receiving end
+			Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon,
+			Shape = Enum.PartType.Ball, Color = color, Transparency = if faint then 0.7 else 0.1, Size = Vector3.one * 1.3,
+			Position = z + (a - z).Unit * 1.6,
+		}, b.links)
+	end
+	local l = PitView.links(ev, uid)
+	for _, h in l.outgoing do
+		local a, upA = center(h.source)
+		local z, upZ = center(h.target)
+		if a and z then
+			line(a, z, if h.active then OUT_COLOR else OFF_COLOR, upA or upZ or not h.active)
+		end
+	end
+	for _, h in l.incoming do
+		local a, upA = center(h.source)
+		local z, upZ = center(h.target)
+		if a and z then
+			line(a, z, if h.active then IN_COLOR else OFF_COLOR, upA or upZ or not h.active)
+		end
+	end
+	-- regions the item's local effects cover
+	local i = inst[uid]
+	local def = i and R.Items:get(i.def)
+	if def and PitGrid.isPit(i.loc) then
+		for _, e in def.effects or {} do
+			if e.kind == "amplify" then
+				for _, c in PitView.regionCells(def, i.loc, e, cfg) or {} do
+					make("Part", {
+						Anchored = true, CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false, Material = Enum.Material.Neon,
+						Color = OUT_COLOR, Transparency = if c.y > b.layer then 0.9 else 0.72,
+						Size = Vector3.new(cfg.CellStuds - 2, 0.1, cfg.CellStuds - 2),
+						CFrame = b.origin * CFrame.new((c.x + 0.5) * cfg.CellStuds, c.y * cfg.LayerStuds + 0.2, (c.z + 0.5) * cfg.CellStuds),
+					}, b.links)
+				end
+			end
+		end
+	end
+end
+
 local function installedParts(b)
 	local folder = b.model:FindFirstChild("Installed")
 	return if folder then folder:GetChildren() else {}
@@ -355,6 +477,37 @@ local function cancelPlacing()
 	build.ghost.Transparency = 1
 end
 
+-- What a list row does, by tab: carried = place it (or store it while choosing what to store), installed = select
+-- it, stored = take it back out to carried.
+local function activateRow(c)
+	local b = build
+	if not b then
+		return
+	end
+	b.listUid = c.uid
+	local tab = b.tab or "carried"
+	if tab == "carried" then
+		if b.mode == "storePick" and b.selected then
+			request("store", { uid = c.uid, container = b.selected }, "Store " .. c.def.name)
+			b.mode = "idle"
+		else
+			startPlacing(c.uid, "place", b.rot, nil)
+		end
+	elseif tab == "installed" then
+		cancelPlacing()
+		b.selected = c.uid
+		refreshPanels()
+	else
+		request("retrieve", { uid = c.uid }, "Retrieve " .. c.def.name)
+	end
+end
+
+local EMPTY_TEXT = {
+	carried = "Nothing carried. Pit items come from the Dormouse's commission, the March Hare's Tea Cart and the Tea Garden's harder spots.",
+	installed = "Nothing installed yet. Pick a carried item and click a cell.",
+	stored = "Nothing stored. Install a Looking-Glass Cabinet, select it and use \"Store a carried item here\".",
+}
+
 refreshPanels = function()
 	if not build then
 		return
@@ -362,36 +515,29 @@ refreshPanels = function()
 	local inst = instances()
 	clear(invList)
 	local order = 0
-	local carried = {}
-	for uid, i in inst do
-		local def = R.Items:get(i.def)
-		if i.loc == nil and def and def.kind == "pitItem" and def.footprint then
-			table.insert(carried, { uid = uid, def = def, mods = i.mods })
-		end
+	local tab = build.tab or "carried"
+	for t, tb in tabButtons do
+		tb.Text = string.format("%s %d", TAB_LABEL[t], #PitView.listItems(inst, R, t, nil))
+		tb.BackgroundColor3 = if t == tab then Color3.fromRGB(110, 88, 160) else Color3.fromRGB(52, 44, 76)
 	end
-	table.sort(carried, function(a, b)
-		if a.def.order ~= b.def.order then
-			return (a.def.order or 0) < (b.def.order or 0)
-		end
-		return a.uid < b.uid
-	end)
-	if #carried == 0 then
-		textRow(invList, 1, "Nothing carried. Pit items come from the Dormouse's commission and from the Tea Garden's harder spots.", DIM)
+	local rows = PitView.listItems(inst, R, tab, invSearch.Text)
+	if #rows == 0 then
+		textRow(invList, 1, if invSearch.Text ~= "" then "No items match \"" .. invSearch.Text .. "\"." else EMPTY_TEXT[tab], DIM)
 	end
-	build.carried = carried
-	build.listIndex = math.clamp(build.listIndex or 1, 1, math.max(#carried, 1))
-	for k, c in carried do
+	build.carried = rows -- the rows Up/Down/Enter act on
+	build.listIndex = PitView.keepSelection(rows, build.listUid, build.listIndex)
+	build.listUid = rows[build.listIndex] and rows[build.listIndex].uid
+	for k, c in rows do
 		order += 1
 		local f = c.def.footprint
 		local highlighted = k == build.listIndex
-		button(invList, order, string.format("%s%s  %dx%dx%d\n%s", if highlighted then "> " else "", c.def.name, f.x, f.z, f.h, modText(c.mods)), function()
-			if build.mode == "storePick" and build.selected then
-				request("store", { uid = c.uid, container = build.selected }, "Store " .. c.def.name)
-				build.mode = "idle"
-			else
-				startPlacing(c.uid, "place", 0, nil)
-			end
-		end, if highlighted then Color3.fromRGB(96, 78, 140) else nil)
+		local where = if tab == "installed" then string.format("  cell %d,%d L%d", c.loc.x, c.loc.z, c.loc.y)
+			elseif tab == "stored" then "  in " .. itemName(c.loc["in"]) else ""
+		button(invList, order, string.format("%s%s  %dx%dx%d%s\n%s  #%s", if highlighted then "> " else "", c.def.name, f.x, f.z, f.h, where,
+			PitView.variantLabel(R, c.mods), string.sub(c.uid, -4)), function()
+			build.listIndex = k
+			activateRow(c)
+		end, if highlighted then Color3.fromRGB(96, 78, 140) elseif c.uid == build.selected then Color3.fromRGB(84, 70, 60) else nil).Size = UDim2.new(1, -6, 0, 34)
 	end
 
 	-- effects summary by stat
@@ -457,6 +603,10 @@ refreshPanels = function()
 	button(inspList, 4, "Remove to inventory  (X)", function()
 		request("unplace", { uid = build.selected }, "Remove " .. def.name)
 	end, Color3.fromRGB(110, 50, 64))
+	local infl = influenceLines(build.selected, ev)
+	if #infl > 0 then
+		textRow(inspList, 5, "Influence  (V " .. (if build.showLinks == false then "shows" else "hides") .. " the lines)\n" .. table.concat(infl, "\n"), INK)
+	end
 	if def.storage then
 		local stored = {}
 		for uid, i in inst do
@@ -476,6 +626,21 @@ refreshPanels = function()
 		end
 	end
 end
+
+for t, tb in tabButtons do
+	tb.Activated:Connect(function()
+		if build then
+			build.tab = t
+			build.listUid, build.listIndex = nil, 1
+			refreshPanels()
+		end
+	end)
+end
+invSearch:GetPropertyChangedSignal("Text"):Connect(function()
+	if build then
+		refreshPanels()
+	end
+end)
 
 ---------------------------------------------------------------- enter / exit
 local function exitBuild()
@@ -500,6 +665,12 @@ local function exitBuild()
 	end
 	if b.markers then
 		b.markers:Destroy()
+	end
+	if b.links then
+		b.links:Destroy()
+	end
+	if invSearch:IsFocused() then
+		invSearch:ReleaseFocus()
 	end
 	for _, o in { topBar, status, invPanel, inspPanel, sumPanel, help, tip } do
 		o.Visible = false
@@ -550,6 +721,11 @@ local function enterBuild()
 	build.markers = Instance.new("Folder")
 	build.markers.Name = "PitMarkers"
 	build.markers.Parent = workspace.CurrentCamera
+	build.links = Instance.new("Folder")
+	build.links.Name = "PitLinks"
+	build.links.Parent = workspace.CurrentCamera
+	build.showLinks = true
+	build.tab = "carried"
 	hint.Visible = false
 	say("Pick a carried item to place, or click an installed item to inspect it.  H = help")
 	refreshPanels()
@@ -678,23 +854,43 @@ RunService.RenderStepped:Connect(function()
 			if key ~= b.previewKey then
 				b.previewKey = key
 				setMarkers(b, markersFor(b, loc, def, ok))
-				-- predicted change in effects, computed on a copy (nothing is changed or minted)
+				-- predicted change in effects and links, computed on a copy (nothing is changed or minted)
 				if ok then
-					say("Preview: " .. deltaText(currentEffects(), PitEffects.evaluate(previewInst, R, cfg)) .. "   (click to confirm)")
+					local after = PitEffects.evaluate(previewInst, R, cfg)
+					local gained, lost = PitView.linkDiff(currentEffects(), after, b.uid)
+					local parts = {}
+					for _, h in gained do
+						table.insert(parts, "+ " .. itemName(h.source) .. " \u{2192} " .. itemName(h.target))
+					end
+					for _, h in lost do
+						table.insert(parts, "- " .. itemName(h.source) .. " \u{2192} " .. itemName(h.target))
+					end
+					say("Preview: " .. deltaText(currentEffects(), after) .. (if #parts > 0 then "\nLinks: " .. table.concat(parts, ",  ") else "")
+						.. "   (click to confirm)")
+					drawLinks(b, b.uid, previewInst, after)
 				else
 					say("Can't place here: " .. tostring(err), true)
+					drawLinks(b, nil)
 				end
 			end
 		else
 			b.ghost.Transparency = 1
 			setMarkers(b, {})
 			b.previewKey = nil
+			drawLinks(b, nil)
 		end
+		b.linkKey = nil
 	else
 		b.ghost.Transparency = 1
 		if b.previewKey then
 			setMarkers(b, {})
 			b.previewKey = nil
+		end
+		-- influence lines for the selected item (redrawn only when something relevant changes)
+		local lk = string.format("%s|%d|%s|%s", tostring(b.selected), b.layer, tostring(b.showLinks), tostring(snapshot()))
+		if lk ~= b.linkKey then
+			b.linkKey = lk
+			drawLinks(b, b.selected, inst, currentEffects())
 		end
 		-- hover tooltip: readable at build-camera distance (world labels are not)
 		local m = UserInputService:GetMouseLocation()
@@ -805,22 +1001,27 @@ UserInputService.InputBegan:Connect(function(input, processed)
 	elseif key == Enum.KeyCode.P then
 		sumPanel.Visible = not sumPanel.Visible
 	elseif key == Enum.KeyCode.Up or key == Enum.KeyCode.Down then
-		-- keyboard selection in the carried list (fallback for the scrolling list)
+		-- keyboard selection in the item list (fallback for the scrolling list)
 		local n = if b.carried then #b.carried else 0
 		if n > 0 then
 			b.listIndex = ((b.listIndex or 1) - 1 + (if key == Enum.KeyCode.Down then 1 else -1)) % n + 1
+			b.listUid = b.carried[b.listIndex].uid
 			refreshPanels()
 		end
 	elseif key == Enum.KeyCode.Return or key == Enum.KeyCode.KeypadEnter then
 		local c = b.carried and b.carried[b.listIndex or 1]
 		if c then
-			if b.mode == "storePick" and b.selected then
-				request("store", { uid = c.uid, container = b.selected }, "Store " .. c.def.name)
-				b.mode = "idle"
-			else
-				startPlacing(c.uid, "place", b.rot, nil)
-			end
+			activateRow(c)
 		end
+	elseif key == Enum.KeyCode.T then
+		local at = table.find(PitView.TABS, b.tab or "carried") or 1
+		b.tab = PitView.TABS[at % #PitView.TABS + 1]
+		b.listUid, b.listIndex = nil, 1
+		refreshPanels()
+	elseif key == Enum.KeyCode.V then
+		b.showLinks = not b.showLinks
+		say(if b.showLinks then "Influence lines on." else "Influence lines off (V to show).")
+		refreshPanels()
 	elseif key == Enum.KeyCode.R then
 		b.rot = (b.rot + 1) % 4
 	elseif key == Enum.KeyCode.Q or key == Enum.KeyCode.E then
@@ -866,6 +1067,69 @@ if RunService:IsStudio() then
 			return build and { layer = build.layer, rot = build.rot, mode = build.mode, selected = build.selected, status = status.Text } or { active = false }
 		elseif cmd == "request" then
 			return request(a.cmd, a.args, "test " .. a.cmd), status.Text
+		elseif cmd == "tab" then
+			build.tab = a
+			build.listUid, build.listIndex = nil, 1
+			refreshPanels()
+			return true
+		elseif cmd == "search" then
+			invSearch.Text = a or ""
+			return true
+		elseif cmd == "rows" then
+			local out = {}
+			for k, r in build.carried or {} do
+				table.insert(out, (if k == build.listIndex then "> " else "") .. r.def.name .. " #" .. string.sub(r.uid, -4))
+			end
+			return { rows = out, listUid = build.listUid, tab = build.tab }
+		elseif cmd == "key" then -- simulate a list key: "Up", "Down", "Return", "T", "V"
+			local kc = Enum.KeyCode[a]
+			if kc == Enum.KeyCode.Up or kc == Enum.KeyCode.Down then
+				local n = #(build.carried or {})
+				if n > 0 then
+					build.listIndex = ((build.listIndex or 1) - 1 + (if kc == Enum.KeyCode.Down then 1 else -1)) % n + 1
+					build.listUid = build.carried[build.listIndex].uid
+					refreshPanels()
+				end
+			elseif kc == Enum.KeyCode.Return then
+				local c = build.carried and build.carried[build.listIndex or 1]
+				if c then
+					activateRow(c)
+				end
+			elseif kc == Enum.KeyCode.V then
+				build.showLinks = not build.showLinks
+				refreshPanels()
+			end
+			return true
+		elseif cmd == "select" then
+			build.selected = a
+			build.mode = "idle"
+			refreshPanels()
+			return true
+		elseif cmd == "links" then
+			task.wait(0.1) -- let the next frame draw
+			return { text = if build.selected then influenceLines(build.selected, currentEffects()) else {}, parts = #build.links:GetChildren(), status = status.Text }
+		elseif cmd == "previewAt" then -- start moving/placing a.uid and report the preview for cell a.x,a.z (no request sent)
+			local inst = instances()
+			local i = inst[a.uid]
+			if not i then
+				return nil
+			end
+			local loc = { kind = "pit", x = a.x, z = a.z, y = a.y or 0, rot = a.rot or 0 }
+			inst[a.uid] = { def = i.def, loc = loc, mods = i.mods }
+			local ok, err = PitGrid.validate(inst, R, cfg)
+			if not ok then
+				return { ok = false, err = err }
+			end
+			local after = PitEffects.evaluate(inst, R, cfg)
+			local gained, lost = PitView.linkDiff(currentEffects(), after, a.uid)
+			local g, l = {}, {}
+			for _, h in gained do
+				table.insert(g, itemName(h.source) .. ">" .. itemName(h.target))
+			end
+			for _, h in lost do
+				table.insert(l, itemName(h.source) .. ">" .. itemName(h.target))
+			end
+			return { ok = true, delta = deltaText(currentEffects(), after), gained = g, lost = l }
 		elseif cmd == "validate" then
 			local inst = instances()
 			inst[a.uid] = { def = inst[a.uid].def, loc = a.loc }

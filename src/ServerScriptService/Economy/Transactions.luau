@@ -296,6 +296,16 @@ local function apply(store, tx, reason: string)
 		local v = (map[id] or 0) + n
 		map[id] = if v == 0 then nil else v
 	end
+	-- Curiosity Catalogue discovery (Milestone 5 slice 2): the first time a profile receives an item, whatever the
+	-- source, it is recorded in the same transaction. Never inferred for items owned before this existed.
+	local function discover(p, itemId)
+		local prog = p.data.progress
+		local key = "disc." .. itemId
+		if type(prog) == "table" and prog.flags[key] == nil and #key <= 64 then
+			prog.flags[key] = now
+			note(p, "discovered " .. itemId)
+		end
+	end
 	for _, o in tx.ops do
 		if o.op == "currency" then
 			addCount(o.p.data.currencies, o.id, o.n)
@@ -308,6 +318,7 @@ local function apply(store, tx, reason: string)
 			store.uidOwner[o.uid] = o.p
 			table.insert(granted, o.uid)
 			note(o.p, "+" .. o.id .. " " .. o.uid)
+			discover(o.p, o.id)
 		elseif o.op == "remove" then
 			local rec = o.p.data.instances[o.uid]
 			o.p.data.instances[o.uid] = nil
@@ -320,6 +331,7 @@ local function apply(store, tx, reason: string)
 			store.uidOwner[o.uid] = o.to
 			note(o.from, "out " .. rec.def .. " " .. o.uid .. " to " .. o.to.key)
 			note(o.to, "in " .. rec.def .. " " .. o.uid .. " from " .. o.from.key)
+			discover(o.to, rec.def)
 		elseif o.op == "locate" then
 			local rec = o.p.data.instances[o.uid]
 			rec.loc = o.loc
