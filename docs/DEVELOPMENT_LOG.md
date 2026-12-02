@@ -6,6 +6,33 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Idle gathering fix (S-009 → D-037), on the slice 2 branch
+
+The creative director approved S-009. A touch or speed spot now counts only when the ball **arrives**: its
+previous position must be outside the spot's reach (spot radius + ball radius).
+- A ball resting inside a spot no longer collects it again at every respawn; rolling out and back in does.
+- A teleport onto a spot still gives nothing, as before (the sweep starts at the new position).
+- Slam spots are unchanged (they already need a Slam).
+- Timers, caps, rewards and odds are unchanged.
+
+**Files**: `ServerScriptService/Economy/Gathering` (`gateOk`, one extra check), `Tests`.
+
+**Tests (actual results)**: **71 automated tests pass**.
+- The two gate checks that counted a ball standing still inside reach now roll in from outside.
+- New test:
+  - standing still inside, moving within, or a fast ball already inside a speed spot: no pickup
+  - re-entering: a pickup
+  - an idle ball over 600 frames and several respawns collects exactly once
+  - a teleport onto a spot gives nothing
+
+**Live check (Studio, actual)**: rolled onto token tg.t0.3, collected once (at 1 s). Rested on top of it for
+95 s (two respawns' worth): no further pickup. Rolled out and back in: collected again (at 96 s).
+
+**Effect on players**: standing on a token no longer farms it. Normal sweeps are unchanged (every pass enters the
+spot from outside). All 90 scripts verified byte-for-byte; ModeHub unchanged. Place saved (version 104).
+
+---
+
 ## 2026-12-01 — Milestone 5, slice 2: Curiosity Catalogue, Tea Cart shop and Pit readability (Issue #7)
 
 Assignment: [Issue #7](https://github.com/1ostdata/Game-Project/issues/7) (deliverable B of Issue #5). Proposal posted

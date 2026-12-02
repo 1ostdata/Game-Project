@@ -520,15 +520,47 @@ test("gathering gates: touch, swept touch, speed and slam", function()
 	local function obs(prev, pos, vel, land)
 		return { prev = prev, pos = pos, vel = vel or Vector3.zero, ballRadius = 4, now = 100, slamLand = land }
 	end
-	check(Gathering.gateOk(touch, node, obs(Vector3.new(5, 0, 0), Vector3.new(5, 0, 0)), P), "touch within reach refused")
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(8, 0, 0), Vector3.new(5, 0, 0)), P), "rolling into reach refused")
 	check(not Gathering.gateOk(touch, node, obs(Vector3.new(7, 0, 0), Vector3.new(7, 0, 0)), P), "touch out of reach accepted")
 	check(Gathering.gateOk(touch, node, obs(Vector3.new(-20, 0, 1), Vector3.new(20, 0, 1)), P), "a fast pass through the spot between frames was missed")
-	check(not Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(40, -30, 0)), P), "slow (vertical speed only counts horizontally) accepted")
-	check(Gathering.gateOk(speed, node, obs(Vector3.new(3, 0, 0), Vector3.new(3, 0, 0), Vector3.new(36, 0, 36)), P), "fast enough refused")
+	check(not Gathering.gateOk(speed, node, obs(Vector3.new(10, 0, 0), Vector3.new(3, 0, 0), Vector3.new(40, -30, 0)), P), "slow (vertical speed only counts horizontally) accepted")
+	check(Gathering.gateOk(speed, node, obs(Vector3.new(10, 0, 0), Vector3.new(3, 0, 0), Vector3.new(36, 0, 36)), P), "fast enough refused")
 	check(Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(15, 5, 0) }), P), "slam in range refused")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 99.8, pos = Vector3.new(19, 0, 0) }), P), "slam too far accepted")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero, nil, { t = 98, pos = Vector3.zero }), P), "an old slam accepted")
 	check(not Gathering.gateOk(slam, node, obs(Vector3.zero, Vector3.zero), P), "rolling onto a slam spot without slamming accepted")
+end)
+
+test("a ball resting in a spot does not collect it again (D-037)", function()
+	local P = { SlamRadius = 14, FireballSpeedThreshold = 50 }
+	local node = Vector3.new(0, 0, 0)
+	local touch = { gate = "touch", radius = 2 }
+	local speed = { gate = "speed", radius = 2, minSpeedParam = "FireballSpeedThreshold" }
+	local function obs(prev, pos, vel)
+		return { prev = prev, pos = pos, vel = vel or Vector3.zero, ballRadius = 4, now = 100 }
+	end
+	local ok, why = Gathering.gateOk(touch, node, obs(Vector3.new(5, 0, 0), Vector3.new(5, 0, 0)), P)
+	check(not ok and why == "alreadyInside", "standing still inside a spot collected it")
+	check(not Gathering.gateOk(touch, node, obs(Vector3.new(3, 0, 0), Vector3.new(-3, 0, 0)), P), "moving within the spot collected it")
+	check(not Gathering.gateOk(speed, node, obs(Vector3.new(1, 0, 0), Vector3.new(3, 0, 0), Vector3.new(60, 0, 0)), P), "a fast ball already inside collected a speed spot")
+	check(Gathering.gateOk(touch, node, obs(Vector3.new(6.5, 0, 0), Vector3.new(5.5, 0, 0)), P), "re-entering after leaving was refused")
+	-- an idle ball over many respawns: one collection when it arrives, none while it rests
+	local st = { ready = {}, recent = {} }
+	local collected = 0
+	local prev = Vector3.new(30, 0, 0)
+	for frame = 1, 600 do
+		local pos = if frame < 5 then Vector3.new(30 - frame * 7, 0, 0) else Vector3.new(2, 0, 0)
+		local now = frame * 0.5
+		if now >= (st.ready.n or -math.huge) and Gathering.gateOk(touch, node, obs(prev, pos), P) and Gathering.canCollect(st, "n", now, 100) then
+			collected += 1
+			st.ready.n = now + 45
+		end
+		prev = pos
+	end
+	eq(collected, 1, "an idle ball kept collecting across respawns")
+	-- teleporting onto a spot gives nothing (the sweep starts at the new position, which is inside)
+	local start = Gathering.sweepStart(Vector3.new(200, 0, 0), 10, Vector3.new(1, 0, 0), 10 + 1 / 60, 150)
+	check(not Gathering.gateOk(touch, node, obs(start, Vector3.new(1, 0, 0)), P), "a teleport onto a spot collected it")
 end)
 
 test("teleports get no swept pickup credit", function()
