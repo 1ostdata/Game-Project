@@ -6,6 +6,106 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Riverbank scene, second pass: match the painting from a saved camera (art request)
+
+The creator supplied a capture of the v1 build and the target painting, and asked for the camera and shoreline
+to be matched first, then the large shapes, light and colour, then the small details. The builder was rewritten
+around one fixed camera; every placement is computed from screen positions in the painting's frame.
+
+- **Saved view:** a `Camera` named `RiverbankView` inside `Workspace.World.Riverbank`.
+  - Position (-777.5, 148, 577), looking toward (-777.5, 143.12, 477.12) (pitched down 2.8°). FOV 50.
+  - The painting's frame is aspect 1.32. A wider viewport shows extra scene at the sides.
+  - To use it, run `require(game.ServerStorage.WorldTools.RiverbankBuilder).view()` in the command bar. Alternatively,
+    set `workspace.CurrentCamera.FieldOfView = 50` and move the camera to that position.
+- **Landmarks** (measured on the built geometry from the saved view, as fractions of the frame):
+
+  | Landmark | Target | Built |
+  | --- | --- | --- |
+  | Spire tip | 38% across, 6% down | 38.0%, 6.0% |
+  | Bridge arch crown | 22% across | 20.9% across, 45.5% down |
+  | Far waterline | just below halfway | 53.6% down |
+
+  `B.landmarks(folder)` repeats this check.
+- **Shoreline:**
+  - The far and near shores are lines in screen space, turned into terrain columns.
+  - The near bank is cut back through the centre so water fills the lower middle, with a grassy wedge on the left
+    and a narrow planted edge on the right.
+  - The near bank is a fan of part triangles from the camera's ground point, traced exactly along that line,
+    because terrain's 4-stud cells showed as stair steps this close. It is smooth plastic in a warm dark green,
+    with a darker lip at the water. The terrain under it is water, or land kept below the parts on the left.
+- **Silhouettes:**
+  - **Bridge:** an elliptical arch with daylight and water visible through it, and a gently rising parabolic deck.
+    It has one ramp, on the left.
+  - **Willow:** one bell-shaped canopy of a few hundred overlapping soft lobes, lit on the upper left and dark
+    underneath, plus about 100 thin strands that end just above the pond.
+  - **Trees and town:**
+    - Distant trees are overlapping masses of different heights, with low foliage at the base and no bare trunks.
+    - Sunlit shrubs hide the tower's base. The clock, spire and red roofs stay readable.
+  - **Boat:** the red rowboat sits in the lower right and its interior is visible.
+- **Light and colour:**
+  - Lavender sky panel.
+  - Sunlit yellow-green far bank, deep shade under the willow, dark foreground.
+  - The pond has a gradient sheen (lavender at the far edge, green near the bank) and faint horizontal ripple lines.
+  - From the saved view, the sky fills the background and terrain covers all the baseplate.
+- **Details:**
+  - Rocks, reeds (beside the boat, never across it) and the butterfly.
+  - About 470 wildflowers in white, blue, pink, yellow and lilac. Each flower's size scales with its distance
+    from the camera, so they read as small dabs instead of large discs.
+- **Comparison passes:** captured from the saved view after each pass. The biggest differences fixed in the
+  second pass were:
+  - The willow read as a striped cylinder; it is now one domed canopy.
+  - The flowers were large white discs; they are now small mixed dabs.
+  - The near bank showed texture stripes and terrain steps or seams; it is now smooth and seamless.
+- **Walkability (playtest, actual):**
+  - The ball rests on the near bank at the expected height (143.98 against 144.03).
+  - **Real keyboard input:** the ball rolls out of the pond onto the near bank, out over the far bank to the back
+    of the scene, and out of the channel under the bridge sideways onto the far bank.
+  - **Invisible underwater ramps:** these make that possible, and they sit along the near shore and the far shore.
+    Without them, a ball at the near bank needed about 16 m/s to climb out.
+  - **Off the south edge:** rolling south over the near bank leads off the creator's floor at its south edge
+    (z 583). That edge was already open; it is not part of this scene.
+- **Map-wide terrain settings** (unchanged from v1, this scene is the only terrain):
+  - `Decoration` is off.
+  - Water colour, transparency and reflectance are set.
+  - The LeafyGrass, Grass, Ground and Mud colours are set.
+- **Files:** `src/ServerStorage/WorldTools/RiverbankBuilder.luau` (Studio copy verified byte-for-byte:
+  45,621 bytes). 2,714 instances in `Workspace.World.Riverbank`.
+- **Tests:** 71/71 automated tests pass. No gameplay scripts were touched, and ModeHub is unchanged. Place saved
+  (version 115).
+- **Known limitations:**
+  - Placeholder parts, not painted textures.
+  - Lighting is the place's normal daylight, so there is no real dusk.
+  - The flat bank colour has no brush texture.
+- **Next step:** creator review from the saved view. Possible follow-ups: a scene-local colour grade, if a
+  lighting change for the whole place is acceptable; textured decals for the banks.
+
+---
+
+## 2026-12-01 — Riverbank scene in the creator's grey area (art request)
+
+The creator asked for a reference painting (a riverbank at dusk) to be built in their grey area: two parts at
+x -871..-684, z 388..583 (a floor at y 135 and a 59-stud wall on the south edge). Built as an original 3D
+interpretation with placeholder parts and terrain, viewed from the north edge toward the wall.
+
+- **Contents:**
+  - grass banks and a winding green river (terrain), with a back channel under a stone arch bridge
+  - a church tower with a tall spire, corner pinnacles and a clock, behind eight red-roofed houses
+  - a weeping willow (leaf curtains), dark tree masses framing both sides and bright bushes
+  - two swans, a red rowboat with reeds, foreground rocks, about 460 wildflowers and a butterfly
+  - a 420 x 230 lilac sky panel just in front of the creator's wall
+- **Builder:** `ServerStorage.WorldTools.RiverbankBuilder` (`.build()` in Edit mode replaces `Workspace.World.Riverbank`
+  and the terrain in the footprint). It has a fixed random seed, and `B.VIEW` holds the camera that frames the scene
+  like the painting.
+- **Changes outside the scene (worth knowing):**
+  - The creator's floor and wall were **unanchored** (they would have fallen when the game ran); the builder anchors them.
+  - Terrain settings are map-wide: `Decoration` off (short grass), water colour/reflectance/transparency, and
+    Grass/Mud colours. This scene is the only terrain in the place (checked: no terrain anywhere else).
+  - Global `Lighting` and the sky were not changed, so it shows in normal daylight. A real dusk would need a
+    lighting change for the whole place.
+- No gameplay, scripts or ModeHub touched. Place saved (version 107).
+
+---
+
 ## 2026-12-01 — Idle gathering fix (S-009 → D-037), on the slice 2 branch
 
 The creative director approved S-009. A touch or speed spot now counts only when the ball **arrives**: its
