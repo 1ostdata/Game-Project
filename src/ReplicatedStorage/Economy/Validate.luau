@@ -133,6 +133,21 @@ function V.item(def, modifiers): (boolean, string?)
 			end
 		end
 	end
+	-- Curiosity Catalogue fields (Milestone 5, slice 2)
+	if def.devOnly ~= nil and type(def.devOnly) ~= "boolean" then
+		return false, id .. ": devOnly must be true or false"
+	end
+	if def.catalogue ~= nil then
+		local c = def.catalogue
+		if type(c) ~= "table" then
+			return false, id .. ": catalogue must be a table"
+		end
+		for _, k in { "hint", "possibility" } do
+			if c[k] ~= nil and (type(c[k]) ~= "string" or #c[k] == 0 or #c[k] > 200) then
+				return false, id .. ": catalogue." .. k .. " must be 1-200 characters"
+			end
+		end
+	end
 	return true
 end
 
@@ -307,6 +322,83 @@ function V.npc(def): (boolean, string?)
 	if type(def.talkRadius) ~= "number" or not (def.talkRadius > 0 and def.talkRadius <= 40) then
 		return false, def.id .. ": talkRadius must be in (0, 40]"
 	end
+	if def.shop ~= nil and not isId(def.shop) then
+		return false, def.id .. ": bad shop id"
+	end
+	return true
+end
+
+-- A fixed modifier list for an offer: allowed by the item's slots and pool, each value in range and on step.
+function V.fixedMods(def, mods, modifiers): (boolean, string?)
+	if type(mods) ~= "table" then
+		return false, "mods must be a list"
+	end
+	local slots = def.modifierSlots or { min = 0, max = 0 }
+	if #mods < slots.min or #mods > slots.max then
+		return false, "needs " .. slots.min .. "-" .. slots.max .. " modifiers"
+	end
+	local seen = {}
+	for _, m in mods do
+		local md = type(m) == "table" and modifiers:get(m.id)
+		if not md or not table.find(def.modifierPool or {}, m.id) or seen[m.id] then
+			return false, "modifier not allowed: " .. tostring(type(m) == "table" and m.id)
+		end
+		seen[m.id] = true
+		local k = type(m.value) == "number" and (m.value - md.min) / md.step
+		if not k or m.value < md.min or m.value > md.max or math.abs(k - math.round(k)) > 1e-9 then
+			return false, "modifier value out of range: " .. m.id
+		end
+	end
+	return true
+end
+
+-- R: registries with Items, Currencies, Modifiers and Npcs
+function V.shop(def, R): (boolean, string?)
+	if type(def) ~= "table" or not isId(def.id) then
+		return false, "shop: bad id"
+	end
+	local id = def.id
+	if not shortText(def.name, 60) then
+		return false, id .. ": missing name"
+	end
+	local keeper = R.Npcs:get(def.keeper)
+	if not keeper or keeper.shop ~= id then
+		return false, id .. ": keeper must be a guide whose shop is " .. id
+	end
+	if type(def.offers) ~= "table" or #def.offers == 0 or #def.offers > 40 then
+		return false, id .. ": needs 1-40 offers"
+	end
+	local seen = {}
+	for i, o in def.offers do
+		local where = id .. " offer " .. i .. ": "
+		if type(o) ~= "table" or type(o.id) ~= "string" or not o.id:match("^[%w_]+$") or #o.id > 24 or seen[o.id] then
+			return false, where .. "missing or repeated offer id"
+		end
+		seen[o.id] = true
+		local item = R.Items:get(o.item)
+		if not item or item.stackable then
+			return false, where .. "must sell a unique item"
+		end
+		if item.devOnly then
+			return false, where .. "cannot sell a dev-only item"
+		end
+		local okMods, err = V.fixedMods(item, o.mods, R.Modifiers)
+		if not okMods then
+			return false, where .. err
+		end
+		if type(o.price) ~= "table" or next(o.price) == nil then
+			return false, where .. "needs a price"
+		end
+		for cid, n in o.price do
+			local res = R.Items:get(cid)
+			if not (R.Currencies:get(cid) or (res and res.stackable)) or not posWhole(n) then
+				return false, where .. "bad price entry " .. tostring(cid)
+			end
+		end
+		if not shortText(o.why, 200) then
+			return false, where .. "needs a 'why' line"
+		end
+	end
 	return true
 end
 
@@ -329,6 +421,11 @@ function V.commission(def, R): (boolean, string?)
 	end
 	if type(def.steps) ~= "table" or #def.steps == 0 or #def.steps > 12 then
 		return false, id .. ": needs 1-12 steps"
+	end
+	for _, line in def.ideas or {} do
+		if not shortText(line, 160) then
+			return false, id .. ": each idea must be 1-160 characters"
+		end
 	end
 	local seen = {}
 	for i, s in def.steps do
