@@ -37,7 +37,7 @@ bricks over smooth parts.
 - **Tests:** 71/71 automated tests pass. No gameplay scripts or ModeHub files touched.
 - **Known limitations:** the shoreline is stepped, as bricks are, so it follows the painting's curves less closely
   than the smooth version did.
-- **Place:** not saved to Roblox by this change; the creator saves it.
+- **Place:** saved to Roblox (version 118).
 
 ---
 
