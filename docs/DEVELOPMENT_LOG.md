@@ -6,6 +6,41 @@ entries below that date were written there.
 
 ---
 
+## 2026-12-01 — Riverbank scene: classic studded bricks instead of terrain (art request)
+
+The creator asked for the riverbank's terrain to be removed and replaced with studs, and chose classic studded
+bricks over smooth parts.
+
+- **Terrain removed:** the place now has no terrain at all (`Terrain:CountCells()` = 0). The map-wide terrain
+  settings from the earlier passes (`Decoration` off, water and material colours) are left as they were; they have
+  no visible effect without terrain.
+- **Brick ground:**
+  - The banks, the far fields and the pond bed are Plastic parts with the classic Studs top surface. They sit on a
+    grid of 2-stud cells near the viewer and 4-stud cells beyond depth 80.
+  - Heights snap to 0.4-stud plates, so the far fields rise in small terraces. Neighbouring cells of the same kind
+    and height merge into one brick (483 bricks).
+  - The near-bank fan and its lip were removed; the near bank is now bricks too, so its shore is stepped.
+- **Water:** a translucent 0.4-stud layer (`Water` parts, non-collidable) over a studded bed brick, with the existing
+  sheen and ripples on top.
+- **Heights:**
+  - Banks and shores are at y 140.0, and the pond bed at 138.8, one brick lower. The invisible shore ramps are no
+    longer needed and were removed.
+  - Flowers sit 0.2 studs above the ground so they rest on the studs.
+- **Landmarks** from the saved view: spire 38.0% / 6.0%, bridge crown 20.9% across, far waterline 53.0% down (it was
+  53.6%; the 4-stud cells move the shore slightly).
+- **Walkability (playtest, actual, real keyboard input):**
+  - The ball rests on the bank (143.88 against 143.93) and on the pond bed (142.68 against 142.73).
+  - It rolls out of the pond over the far bank (W), up onto the near bank (S), and from the left channel onto the
+    far bank (W then D).
+- **Files:** `src/ServerStorage/WorldTools/RiverbankBuilder.luau` (Studio copy verified byte-for-byte, 40,400 bytes).
+  2,778 instances in `Workspace.World.Riverbank`.
+- **Tests:** 71/71 automated tests pass. No gameplay scripts or ModeHub files touched.
+- **Known limitations:** the shoreline is stepped, as bricks are, so it follows the painting's curves less closely
+  than the smooth version did.
+- **Place:** not saved to Roblox by this change; the creator saves it.
+
+---
+
 ## 2026-12-01 — Riverbank scene, second pass: match the painting from a saved camera (art request)
 
 The creator supplied a capture of the v1 build and the target painting, and asked for the camera and shoreline

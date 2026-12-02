@@ -6,15 +6,15 @@
 -- Composed for one camera (B.CAMERA, FOV 50, saved as Workspace.World.Riverbank.RiverbankView). The reference frame is
 -- the painted area of the target image (aspect 1.32). Landmarks are placed from their screen positions in that frame:
 -- S(sx, sy, v) turns a screen point plus a depth into a world point and G(sx, sy, y) turns a screen point plus a height
--- into a ground point. The shoreline is drawn in screen space (NEAR / FAR below) and converted to terrain, so the
--- composition matches the reference from the saved camera while the whole area stays walkable 3D terrain.
+-- into a ground point. The shoreline is drawn in screen space (NEAR / FAR below) and converted to a grid of classic
+-- studded bricks, so the composition matches the reference from the saved camera while the whole area stays walkable.
 --   sx: 0 = left edge of the frame, 1 = right edge.  sy: 0 = top, 1 = bottom.
 --   u = studs from the floor's left edge (x -871), v = studs from the viewer edge (z 583) into the scene.
 local B = {}
 
 local ORIGIN = Vector3.new(-871, 0, 583)
 local W, D = 187, 195
-local EXT = 48 -- terrain also covers this far beyond the floor's sides (no baseplate visible from the view)
+local EXT = 48 -- the ground also covers this far beyond the floor's sides (no baseplate visible from the view)
 local BASE = 132
 local WATER = 139.2
 
@@ -119,24 +119,38 @@ local function classify(u: number, v: number): string
 end
 B.classify = classify
 
--- The near bank in front of the camera is built from parts traced along the exact shoreline (terrain's 4-stud cells
--- look like stair steps this close). Under it the terrain is shallow water, so the parts' edge is the shore.
-local SLAB_SX0, SLAB_TOP = 0.135, 140.1 -- from the left shore under the bridge round to the right edge
-local SLAB_LEFT, SLAB_LEFT_SY = -0.2, 0.575 -- the bank also covers the left wedge, over land terrain, out to here
-local function underSlab(u: number, v: number): boolean
-	local sx, sy = B.project(at(u, WATER, v))
-	return sx ~= nil and sx >= SLAB_SX0 and sy > 0.55 and classify(u, v) == "near"
+-- The ground is classic studded bricks on a grid of cells: 2-stud cells near the viewer (where steps show) and
+-- 4-stud cells further back. Heights snap to 0.4-stud plates.
+local GROUND_TOP = 140.0 -- the near banks; shore cells never rise above this
+local BED_TOP = 138.8 -- the pond bed: one brick (1.2 studs) below the banks, so a ball rolls straight out
+local SPLIT_V = 80 -- cells are 2 studs before this depth and 4 studs after it
+local WILLOW_UV = Vector2.new(130, 102)
+local function plate(y: number): number
+	return math.floor(y / 0.4 + 0.5) * 0.4
 end
--- the left wedge of the bank, where the parts lie over land terrain (kept below them)
-local function underLeftWedge(u: number, v: number): boolean
-	local sx, sy = B.project(at(u, SLAB_TOP, v))
-	return sx ~= nil and sx >= SLAB_LEFT - 0.05 and sx < SLAB_SX0 + 0.02 and sy > SLAB_LEFT_SY + 0.005
-end
-local function terrainKind(u: number, v: number): string
-	if underSlab(u, v) then
-		return "water"
+-- the cell containing (u, v): its centre and size
+local function cellOf(u: number, v: number): (number, number, number)
+	if v < SPLIT_V then
+		return -EXT + (math.floor((u + EXT) / 2) + 0.5) * 2, -6 + (math.floor((v + 6) / 2) + 0.5) * 2, 2
 	end
-	return classify(u, v)
+	return -EXT + (math.floor((u + EXT) / 4) + 0.5) * 4, SPLIT_V + (math.floor((v - SPLIT_V) / 4) + 0.5) * 4, 4
+end
+-- what a cell is ("near", "far" or "water") and the height of its top
+local function cellTop(cu: number, cv: number, s: number): (string, number)
+	local kind = classify(cu, cv)
+	if kind == "water" then
+		return kind, BED_TOP
+	end
+	local top = GROUND_TOP
+	if kind == "far" then
+		top = plate(140.5 + math.clamp((cv - 112) * 0.045, 0, 3) + 0.3 * math.sin(cu / 11))
+	end
+	for _, d in { { s, 0 }, { -s, 0 }, { 0, s }, { 0, -s } } do
+		if classify(cu + d[1], cv + d[2]) == "water" then
+			return kind, math.min(top, GROUND_TOP) -- shores stay one brick above the pond bed
+		end
+	end
+	return kind, top
 end
 
 ---------------------------------------------------------------- part helpers
@@ -207,14 +221,13 @@ end
 local FOLIAGE = { CanCollide = false, CanTouch = false, Material = Enum.Material.Grass }
 local SOFT = { CanCollide = false, CanQuery = false, CanTouch = false }
 
--- the real terrain surface (after the terrain is built)
+-- height of the ground (or of the water surface) at (u, v), from the same grid the bricks are built on
 local function surfaceY(u: number, v: number, onWater: boolean?): number
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Include
-	params.FilterDescendantsInstances = { workspace.Terrain }
-	params.IgnoreWater = not onWater
-	local hit = workspace:Raycast(at(u, 220, v), Vector3.new(0, -120, 0), params)
-	return if hit then hit.Position.Y else 140
+	local kind, top = cellTop(cellOf(u, v))
+	if kind == "water" and onWater then
+		return WATER
+	end
+	return top
 end
 
 ---------------------------------------------------------------- palette (light and depth)
@@ -242,78 +255,71 @@ local C = {
 	rock = Color3.fromRGB(160, 158, 172),
 }
 
----------------------------------------------------------------- terrain
-local function buildTerrain()
-	local T = workspace.Terrain
-	-- map-wide terrain settings; this scene is the only terrain in the place (checked when it was built)
-	T.Decoration = false
-	T.WaterColor = C.water
-	T.WaterReflectance = 0.45
-	T.WaterTransparency = 0.3
-	T.WaterWaveSize = 0.03
-	T.WaterWaveSpeed = 2
-	T:SetMaterialColor(Enum.Material.LeafyGrass, shade(C.nearGrass, 0.85)) -- terrain renders lighter than parts
-	T:SetMaterialColor(Enum.Material.Grass, C.farGrass)
-	T:SetMaterialColor(Enum.Material.Ground, C.shadeGround)
-	T:SetMaterialColor(Enum.Material.Mud, C.mud)
-	T:FillBlock(CFrame.new(at(W / 2, 150, D / 2)), Vector3.new(W + 2 * EXT + 8, 44, D + 24), Enum.Material.Air)
-	-- classify every 4-stud column first, so shores can be smoothed against their neighbours
-	local cols, keys = {}, {}
-	for u = -EXT + 2, W + EXT, 4 do
-		for v = -6, D + 1, 4 do
-			local k = u .. "," .. v
-			cols[k] = terrainKind(u, v)
-			table.insert(keys, { u = u, v = v, k = k })
+---------------------------------------------------------------- ground: classic studded bricks (no terrain)
+-- removes the scene's old terrain (the place has no other terrain; checked when the scene was first built)
+local function clearTerrain()
+	workspace.Terrain:FillBlock(CFrame.new(at(W / 2, 150, D / 2)), Vector3.new(W + 2 * EXT + 8, 44, D + 24), Enum.Material.Air)
+end
+local function buildGround(folder)
+	local m = Instance.new("Model")
+	m.Name = "Ground"
+	local bed = Color3.fromRGB(40, 70, 58)
+	local bank = Color3.fromRGB(50, 74, 30)
+	local function brick(u0: number, u1: number, cv: number, s: number, y0: number, y1: number, color: Color3, props)
+		local p = part(m, { Size = Vector3.new(u1 - u0, y1 - y0, s), CFrame = CFrame.new(at((u0 + u1) / 2, (y0 + y1) / 2, cv)),
+			Color = color, Material = Enum.Material.Plastic, TopSurface = Enum.SurfaceType.Studs })
+		for k, val in props or {} do
+			p[k] = val
 		end
+		return p
 	end
-	local willowAt = at(130, 0, 102)
-	local n = 0
-	for _, c in keys do
-		local u, v, kind = c.u, c.v, cols[c.k]
-		local p = at(u, 0, v)
-		if kind == "water" then
-			local shallow = false
-			for _, d in { { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 } } do
-				if cols[(u + d[1]) .. "," .. (v + d[2])] ~= "water" then
-					shallow = true
-				end
+	-- one row of cells, with neighbouring cells of the same kind and height merged into one brick
+	local function row(cv: number, s: number)
+		local run
+		local function flush()
+			if not run then
+				return
 			end
-			-- the bed stays below the 136-140 voxel layer so that layer is pure water (one material per voxel)
-			local bed = if shallow then 135.6 else 134.4
-			T:FillBlock(CFrame.new(p.X, (BASE + bed) / 2, p.Z), Vector3.new(4, bed - BASE, 4), Enum.Material.Mud)
-			T:FillBlock(CFrame.new(p.X, (bed + WATER) / 2, p.Z), Vector3.new(4, WATER - bed, 4), Enum.Material.Water)
-		else
-			local shore = false
-			for _, d in { { 4, 0 }, { -4, 0 }, { 0, 4 }, { 0, -4 } } do
-				if cols[(u + d[1]) .. "," .. (v + d[2])] == "water" then
-					shore = true
-				end
-			end
-			local top, mat
-			if kind == "near" then
-				top = 139.8 + 0.2 * math.sin(u / 7) * math.cos(v / 9)
-				if underLeftWedge(u, v) then
-					top = 136.6 -- smoothed terrain rises above its fill height; keep it well under the bank parts
-				end
-				mat = Enum.Material.LeafyGrass
+			if run.kind == "water" then
+				brick(run.u0, run.u1, cv, s, BASE, BED_TOP, jitter(bed, 0.06))
+				brick(run.u0, run.u1, cv, s, BED_TOP, WATER, C.water, { Name = "Water", Material = Enum.Material.SmoothPlastic,
+					TopSurface = Enum.SurfaceType.Smooth, Transparency = 0.45, CanCollide = false, CanQuery = false, CanTouch = false,
+					CastShadow = false })
 			else
-				top = 140.5 + math.clamp((v - 112) * 0.045, 0, 3) + 0.3 * math.sin(u / 11)
-				mat = Enum.Material.Grass
-				local flat = Vector3.new(p.X - willowAt.X, 0, p.Z - willowAt.Z).Magnitude
-				if flat < 18 then
-					mat = Enum.Material.Ground -- deep shade under the willow
-				end
+				local col = if run.kind == "near" then bank elseif run.shade then C.shadeGround else C.farGrass
+				brick(run.u0, run.u1, cv, s, BASE, run.top, jitter(col, 0.06))
 			end
-			if shore then
-				top = math.min(top, 139.9)
-			end
-			T:FillBlock(CFrame.new(p.X, (BASE + top) / 2, p.Z), Vector3.new(4, top - BASE, 4), mat)
+			run = nil
 		end
+		for cu = -EXT + s / 2, W + EXT, s do
+			local kind, top = cellTop(cu, cv, s)
+			local shadeC = kind == "far" and (Vector2.new(cu, cv) - WILLOW_UV).Magnitude < 18 -- deep shade under the willow
+			local key = kind .. top .. tostring(shadeC)
+			if run and run.key == key then
+				run.u1 = cu + s / 2
+			else
+				flush()
+				run = { key = key, kind = kind, top = top, shade = shadeC, u0 = cu - s / 2, u1 = cu + s / 2 }
+			end
+		end
+		flush()
+	end
+	local n = 0
+	for cv = -5, SPLIT_V - 1, 2 do
+		row(cv, 2)
 		n += 1
-		if n % 400 == 0 then
+		if n % 8 == 0 then
 			task.wait()
 		end
 	end
+	for cv = SPLIT_V + 2, D + 1, 4 do
+		row(cv, 4)
+		n += 1
+		if n % 8 == 0 then
+			task.wait()
+		end
+	end
+	m.Parent = folder
 end
 
 ---------------------------------------------------------------- calm painted water (sheen and ripples)
@@ -371,136 +377,8 @@ local function buildWaterSheen(folder)
 	sg.Parent = sheet
 end
 
----------------------------------------------------------------- near bank: smooth parts along the exact shoreline
--- a flat triangle a, b, c (same height) made of two wedges, `thick` studs thick, top face at the triangle's height
-local function triangle(parent, a: Vector3, b: Vector3, c: Vector3, thick: number, color: Color3, props)
-	local ab, ac, bc = b - a, c - a, c - b
-	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
-	if abd > acd and abd > bcd then
-		c, a = a, c
-	elseif acd > bcd and acd > abd then
-		a, b = b, a
-	end
-	ab, ac, bc = b - a, c - a, c - b
-	local right = ac:Cross(ab)
-	if right.Magnitude < 1e-6 then
-		return
-	end
-	right = right.Unit -- (never flipped: the wedge pair is symmetric in thickness, flipping would mirror it)
-	local up = bc:Cross(right).Unit
-	local back = bc.Unit
-	local height = math.abs(ab:Dot(up))
-	local drop = Vector3.new(0, -thick / 2, 0)
-	for _, w in {
-		{ (a + b) / 2, right, up, back, math.abs(ab:Dot(back)) },
-		{ (a + c) / 2, -right, up, -back, math.abs(ac:Dot(back)) },
-	} do
-		if height > 0.01 and w[5] > 0.01 then
-			local p = wedge(parent, CFrame.fromMatrix(w[1] + drop, w[2], w[3], w[4]), Vector3.new(thick, height, w[5]), color, props)
-			p.CastShadow = false
-		end
-	end
-end
-
-local function buildNearBank(folder)
-	local m = Instance.new("Model")
-	m.Name = "NearBank"
-	local pts = {}
-	local sx = SLAB_SX0
-	while sx <= 1.16 do
-		table.insert(pts, G(sx, nearLine(sx), SLAB_TOP))
-		sx += if sx < 0.16 then 0.0025 else 0.0125 -- the left shore turns sharply, so sample it finely
-	end
-	-- the left grassy wedge: carry the bank out to the left edge of the view too
-	table.insert(pts, 1, G(SLAB_LEFT, SLAB_LEFT_SY, SLAB_TOP))
-	local eye = Vector3.new(EYE.X, SLAB_TOP, EYE.Z)
-	local first, last = pts[1], pts[#pts]
-	local backL = Vector3.new(first.X, SLAB_TOP, ORIGIN.Z + 12)
-	local backR = Vector3.new(last.X, SLAB_TOP, ORIGIN.Z + 12)
-	-- smooth, so the fan's differently rotated pieces don't show as stripes of texture; a warm dark green,
-	-- because the lavender ambient light turns a cool green teal
-	local props = { Material = Enum.Material.SmoothPlastic }
-	local bankColour = Color3.fromRGB(50, 64, 22)
-	-- fan from the camera's ground point: every shoreline point lies on its own line of sight, so the fan is exact
-	for i = 1, #pts - 1 do
-		triangle(m, eye, pts[i], pts[i + 1], 1.4, bankColour, props)
-	end
-	triangle(m, eye, last, backR, 1.4, bankColour, props)
-	triangle(m, eye, backR, backL, 1.4, bankColour, props)
-	triangle(m, eye, backL, first, 1.4, bankColour, props)
-	-- a dark lip along the water's edge, like the painted bank edge (not along the added left edge, which meets land)
-	for i = 2, #pts - 1 do
-		local a, b = pts[i], pts[i + 1]
-		local d = b - a
-		local mid = (a + b) / 2 + Vector3.new(0, -0.55, 0)
-		block(m, CFrame.lookAt(mid, mid + d) * CFrame.Angles(0, math.rad(90), 0), Vector3.new(d.Magnitude + 0.15, 1.2, 0.6),
-			Color3.fromRGB(24, 38, 26), { CastShadow = false })
-	end
-	-- invisible underwater ramps along the shore, so a ball in the pond can roll back up onto the bank at any speed
-	local ramps = Instance.new("Folder")
-	ramps.Name = "ShoreRamps"
-	local tilt, wid, thick = math.rad(25), 8, 0.4
-	for i = 2, #pts - 1 do
-		local a, b = pts[i], pts[i + 1]
-		local seg = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
-		if seg.Magnitude > 0.05 then
-			local dir = seg.Unit
-			local mid = (a + b) / 2
-			local out = Vector3.new(-dir.Z, 0, dir.X)
-			if out:Dot(mid - eye) < 0 then
-				out = -out
-			end
-			local slope = out * math.cos(tilt) - Vector3.yAxis * math.sin(tilt)
-			local normal = dir:Cross(slope)
-			if normal.Y < 0 then
-				normal = -normal
-			end
-			local edge = Vector3.new(mid.X, SLAB_TOP - 0.1, mid.Z)
-			part(ramps, { Name = "Ramp", Size = Vector3.new(seg.Magnitude + 0.4, thick, wid),
-				CFrame = CFrame.fromMatrix(edge + slope * (wid / 2) - normal * (thick / 2), dir, normal),
-				Transparency = 1, CastShadow = false })
-		end
-	end
-	-- and along the far shore (terrain): the top edge is buried a few studs inside the land, never across open water
-	local fpts = {}
-	for fsx = -0.3, 1.3, 0.02 do
-		table.insert(fpts, G(fsx, farLine(fsx), WATER))
-	end
-	for i = 1, #fpts - 1 do
-		local a, b = fpts[i], fpts[i + 1]
-		local seg = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
-		local mid = (a + b) / 2
-		local dir = seg.Unit
-		local inWater = Vector3.new(-dir.Z, 0, dir.X)
-		if inWater:Dot(eye - mid) < 0 then
-			inWater = -inWater
-		end
-		local edge = Vector3.new(mid.X, 140.0, mid.Z) - inWater * 3
-		local eu, ev = uvOf(edge)
-		if classify(eu, ev) == "far" then
-			local fwid = 12
-			local slope = inWater * math.cos(tilt) - Vector3.yAxis * math.sin(tilt)
-			local normal = dir:Cross(slope)
-			if normal.Y < 0 then
-				normal = -normal
-			end
-			part(ramps, { Name = "FarRamp", Size = Vector3.new(seg.Magnitude + 0.4, thick, fwid),
-				CFrame = CFrame.fromMatrix(edge + slope * (fwid / 2) - normal * (thick / 2), dir, normal),
-				Transparency = 1, CastShadow = false })
-		end
-	end
-	ramps.Parent = m
-	m.Parent = folder
-end
-
--- height of the walkable ground at (u, v): the near-bank parts or the terrain
+-- height of the walkable ground at (u, v)
 local function groundAt(u: number, v: number): number
-	if underSlab(u, v) then
-		return SLAB_TOP
-	end
-	if underLeftWedge(u, v) and classify(u, v) == "near" then
-		return math.max(SLAB_TOP, surfaceY(u, v)) -- the left wedge of the bank lies over land terrain
-	end
 	return surfaceY(u, v)
 end
 
@@ -885,7 +763,7 @@ local function buildDetails(folder)
 		Color3.fromRGB(226, 184, 214), Color3.fromRGB(240, 216, 120), Color3.fromRGB(200, 180, 232) }
 	-- flower size grows with distance from the eye so every dab reads about the same small size in the view
 	local function dab(u: number, v: number, base: number): number
-		local dist = (at(u, SLAB_TOP, v) - EYE).Magnitude
+		local dist = (at(u, GROUND_TOP, v) - EYE).Magnitude
 		return math.clamp(dist * base * (0.7 + rng:NextNumber() * 0.6), 0.12, 0.7)
 	end
 	local placed, tries = 0, 0
@@ -899,7 +777,7 @@ local function buildDetails(folder)
 			placed += 1
 			local d = dab(u, v, 0.011)
 			part(flowers, { Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.12, d, d), Color = petals[rng:NextInteger(1, #petals)],
-				CFrame = CFrame.new(at(u, groundAt(u, v) + 0.08, v)) * CFrame.Angles(0, 0, math.rad(90)),
+				CFrame = CFrame.new(at(u, groundAt(u, v) + 0.2, v)) * CFrame.Angles(0, 0, math.rad(90)), -- resting on the studs
 				CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
 		end
 	end
@@ -907,11 +785,11 @@ local function buildDetails(folder)
 	for _ = 1, 170 do
 		local sx = rng:NextNumber() * 1.1 - 0.05
 		local sy = nearLine(sx) + 0.01 + rng:NextNumber() ^ 1.5 * (0.93 - nearLine(sx)) -- denser near the water, sparse at the bottom
-		local gp = G(sx, sy, SLAB_TOP)
+		local gp = G(sx, sy, GROUND_TOP)
 		local u, v = uvOf(gp)
 		local d = dab(u, v, 0.011)
 		part(flowers, { Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.1, d, d), Color = petals[rng:NextInteger(1, #petals)],
-			CFrame = CFrame.new(at(u, groundAt(u, v) + 0.06, v)) * CFrame.Angles(0, 0, math.rad(90)),
+			CFrame = CFrame.new(at(u, groundAt(u, v) + 0.2, v)) * CFrame.Angles(0, 0, math.rad(90)),
 			CanCollide = false, CanQuery = false, CanTouch = false, CastShadow = false })
 	end
 	flowers.Parent = m
@@ -1002,9 +880,9 @@ function B.build()
 	end
 	local folder = Instance.new("Folder")
 	folder.Name = "Riverbank"
-	buildTerrain()
+	clearTerrain()
+	buildGround(folder)
 	task.wait()
-	buildNearBank(folder)
 	buildSky(folder)
 	buildWaterSheen(folder)
 	B.bridgeInfo = buildBridge(folder)
@@ -1036,7 +914,7 @@ function B.landmarks(folder)
 	report("spire tip", Vector3.new(tip.Position.X, tipY, tip.Position.Z))
 	local bi = B.bridgeInfo
 	report("bridge arch crown", Vector3.new(bi.cx, bi.crownY, bi.zFront))
-	-- far waterline measured on the built terrain: walk away from the camera down the frame's centre line
+	-- far waterline measured on the ground grid: walk away from the camera down the frame's centre line
 	local inWater = false
 	for v = 15, 190, 1 do
 		local p = S(0.5, 0.5, v)
